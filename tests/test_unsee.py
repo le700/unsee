@@ -83,6 +83,29 @@ class BrowserTests(unittest.TestCase):
         self.page.goto(V);self.assertIsNone(find_author(self.page))
     def test_author_not_in_comments(self):
         self.assertEqual(order_targets([B,C,B],A),[B,C,A])
+    def test_single_path_menu(self):
+        dots='M2 8 a2 2 0 1 0 4 0 a2 2 0 1 0 -4 0 Z M10 8 a2 2 0 1 0 4 0 a2 2 0 1 0 -4 0 Z M18 8 a2 2 0 1 0 4 0 a2 2 0 1 0 -4 0 Z'
+        icon=f'<svg width="24" height="20"><path d="{dots}"/></svg>'
+        self.pages[A]='<main>'+profile_html().replace('aria-label="更多"','').replace('>...</button>','>'+icon+'</button>',1)+'</main>'
+        self.assertEqual(block_one(self.page,A,50)['status'],'blocked')
+    def test_single_path_not_dots(self):
+        self.pages[A]='<main><button><svg width="24" height="20"><path d="M1 1 H20 V18 H1 Z"/></svg></button></main>'
+        self.page.goto(A)
+        with self.assertRaises(Stop):find_more(self.page)
+    def test_full_status_in_body(self):
+        self.pages[A]=profile_html().replace('role="status"','').replace('拉黑成功','你已经拉黑对方，无法查看其作品')
+        self.assertEqual(block_one(self.page,A,50)['status'],'blocked')
+    def test_full_status_already(self):
+        self.pages[A]='<main><div>你已经拉黑对方，无法查看其作品</div></main>'
+        self.assertEqual(block_one(self.page,A,50)['status'],'already')
+    def test_full_status_in_bio_ignored(self):
+        self.pages[A]='<main><div data-e2e="user-bio">你已经拉黑对方，无法查看其作品</div></main>'
+        self.page.goto(A);self.assertFalse(blocked_state(self.page))
+    def test_note_scan_and_author(self):
+        n=ORIGIN+'/note/456';self.pages[n]='<div data-e2e="note-author"><a href="/user/alice">A</a></div>'+HTML
+        self.page.goto(n)
+        with redirect_stdout(io.StringIO()): urls,meta=scan(self.page,n,20,10)
+        self.assertEqual(order_targets(urls,meta['author']),[C,B,A])
     def test_two_comment_lists(self):
         self.pages[V]=HTML+HTML;self.page.goto(V)
         with self.assertRaises(Stop): root_for(self.page)
@@ -92,6 +115,12 @@ class CoreTests(unittest.TestCase):
         self.assertEqual(canonical(A+'?x=1',PROFILE),A)
         for x in ['https://evil.test/user/alice','https://www.douyin.com.evil.test/user/a',ORIGIN+'/user/self',ORIGIN+'/video/123',ORIGIN+'/user/a/extra']:
             self.assertIsNone(canonical(x,PROFILE))
+    def test_note_url(self):
+        self.assertEqual(canonical(ORIGIN+'/note/456?x=1',VIDEO),ORIGIN+'/note/456')
+        self.assertIsNone(canonical(ORIGIN+'/note/abc',VIDEO))
+    def test_author_order_without_browser(self):
+        self.assertEqual(order_targets([A,B,A,C],A),[B,C,A])
+        with self.assertRaises(Stop):order_targets([A,B],None)
     def test_no_5000_cap(self):
         with tempfile.TemporaryFile(mode='w+',encoding='utf-8') as f,patch('unsee.block_one',return_value={'status':'blocked'}),redirect_stdout(io.StringIO()):
             counts,halted=run_queue(None,[ORIGIN+f'/user/u{i}' for i in range(5002)],f,0)
