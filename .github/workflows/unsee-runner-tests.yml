@@ -1,7 +1,7 @@
 name: Unsee Runner cross-platform fixtures
 on:
   push:
-    branches: [feat/round4-local-runner]
+    branches: [feat/round4-local-runner, fix/round5-static-doctor]
 permissions:
   contents: read
 jobs:
