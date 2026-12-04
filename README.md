@@ -1,0 +1,47 @@
+# Unsee 不见 v0.2 — Playwright 独立开发预览
+
+无需 Chrome 扩展、油猴或大模型逐次点击。Playwright 自动操作独立 Chromium 浏览器中的原生页面。当前只支持抖音网页版单个视频的完整 URL。没有 5000 人容量查询、人数截断、AI 内容筛选或本地屏蔽替代功能。平台实际拒绝操作、页面身份不一致、结果无法验证时会停止，不绕过限制。
+
+## 安装与运行
+
+需要 Python 3.10+、可执行代码的环境、可访问抖音的 Chromium，以及本人授权的登录会话。Windows/macOS/Linux 均可按以下步骤安装（本次只在 Linux 中测试）。
+
+```sh
+python -m pip install -r requirements.txt
+python -m playwright install chromium
+python unsee.py login
+```
+
+第一次运行 login 时，在独立窗口中使用抖音原生登录流程，完成后回到终端按 Enter。浏览器会话默认保存在 `~/.unsee/browser`，请勿分享、上传此目录，也不要让其他程序使用它。后续无需再次登录，除非会话过期。不能自动继承 Agent 原浏览器的会话。
+
+```sh
+# 仅收集，不拉黑（建议首次适配时使用）
+python unsee.py scan 'https://www.douyin.com/video/实际数字ID'
+# 执行真实拉黑；将 URL 换成实际视频 URL
+python unsee.py block 'https://www.douyin.com/video/实际数字ID'
+# 已经登录且环境允许无界面 Chromium 时
+python unsee.py --headless block 'https://www.douyin.com/video/实际数字ID'
+```
+
+如果已安装系统 Chromium，可用 `--browser /path/to/chromium`。全局选项必须在子命令前。Linux 若缺少浏览器系统依赖，按 Playwright 官方安装文档补全。视频短链请先在浏览器中打开并取得完整的 `/video/数字ID` 链接。使用 `--profile` 可选择单独的本地浏览器数据目录；同一目录不能同时被两个任务使用。
+
+## Agent 接入
+
+Agent 只需在自己的可执行环境中一次性调用 CLI。stdout 为 JSON Lines（逐行 JSON），可直接解析，不必读取网页截图。退出码 0：程序处理结束；2：运行被阻断或结果不明确；130：人工中止。每次任务生成独立 JSONL 报告，逐条落盘，支持 Ctrl+C 停止。报告包含用户主页链接，请仅保存在本人控制的环境，不公开共享。
+
+没有终端、不能安装运行依赖且不能调用外部服务的 Agent 无法直接运行此工具；本版本没有 MCP 服务或公共部署。第一次登录需要用户在可见浏览器完成，不能把账号密码或 Cookie 发给程序作者。
+
+## 流程
+
+识别唯一评论区 → 收集已加载的评论用户 → 尝试展开回复和滚动加载 → 去重 → 逐个打开用户主页 → 原生更多菜单 → 拉黑及确认 → 验证成功提示或解除拉黑状态 → 写入记录。没有用户数量上限。扫描设有时间超时（默认 1800 秒，可用 `--scan-timeout` 调整），避免无法识别页面时无限运行。
+
+## 当前验证边界
+
+- 10 项测试通过：其中 8 项通过真实 Chromium 的内存 DOM 模拟页面验证浏览器元素查找、点击及回复收集；2 项验证目标 URL 和 5002 个模拟队列任务。所有模拟对象均为虚构，不对真实账号操作。
+- 本运行环境的浏览器策略拒绝访问抖音及本地测试服务器（ERR_BLOCKED_BY_ADMINISTRATOR）。模拟测试用 `set_content` 构建页面并用测试替身提供导航 URL，不代表真实导航、登录、DOM 结构或服务器状态成功。
+- 抖音真实页面选择器仍是候选适配器。评论区可能采用虚拟列表、无链接头像或不同的控件，故不能保证全量覆盖。报告记录可见的未识别行数量峰值，不是遗漏人数总数。
+- 尚未进行本人授权的实机拉黑，未验证登录持久化、真实速度、真实平台上限或其他平台。平台协议可能限制自动化操作；遇平台验证、拒绝或不明确状态不继续尝试。
+
+测试：`python -m unittest discover -s tests -v`。测试脚本会使用系统 Chromium（若无则使用 Playwright 自带浏览器）。参见 TEST-RESULTS.txt。
+
+参考： https://playwright.dev/python/docs/api/class-browsertype ，https://playwright.dev/python/docs/locators 。代码独立实现，不包含私有接口调用或签名机制。
