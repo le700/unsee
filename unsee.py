@@ -56,41 +56,164 @@ COLLECT = '''(root, item) => Array.from(root.querySelectorAll(item)).map(row => 
  const urls=[...new Set(picked.map(a=>a.href))];
  return urls.length===1?urls[0]:null;
 })'''
-SCROLL = '''root => { const candidates=[root,...root.querySelectorAll('*')];
- for(let e=root.parentElement;e&&e!==document.body;e=e.parentElement)candidates.push(e);
+# Row signatures omit descendant replies and controls. They are used only in
+# memory to detect new rows, including multiple replies from the same account.
+ROW_KEYS = '''(root,item) => Array.from(root.querySelectorAll(item)).map(row=>{
+ const id=row.getAttribute('data-comment-id')||row.getAttribute('data-cid');
+ if(id)return 'id:'+id;
+ const copy=row.cloneNode(true);
+ copy.querySelectorAll(item+', .replyContainer, button, [role="button"], [role="status"], [role="progressbar"]').forEach(e=>e.remove());
+ return JSON.stringify([Array.from(copy.querySelectorAll('a[href*="/user/"]')).map(a=>a.getAttribute('href')),copy.textContent.replace(/\\s+/g,' ').trim()]);
+})'''
+SCROLL = '''(root,reset) => {
+ const ancestors=[root]; for(let e=root.parentElement;e&&e!==document.body;e=e.parentElement)ancestors.push(e);
+ const rows=Array.from(root.querySelectorAll('[data-e2e="comment-item"], .comment-item'));
+ const candidates=[...ancestors,...Array.from(root.querySelectorAll('*')).filter(e=>rows.every(r=>e.contains(r)))];
  const e=candidates.find(e=>e.clientHeight>0&&e.scrollHeight>e.clientHeight+8&&/auto|scroll/.test(getComputedStyle(e).overflowY));
- if(!e)return {bottom:true,scrollable:false};
- e.scrollTop+=Math.max(240,e.clientHeight*.85);
- return {bottom:e.scrollTop+e.clientHeight>=e.scrollHeight-8,scrollable:true}; }'''
+ if(!e)return {bottom:true,moved:false};
+ const before=e.scrollTop;
+ e.scrollTop=reset?0:before+Math.max(1,Math.floor(e.clientHeight*.7));
+ return {bottom:e.scrollTop+e.clientHeight>=e.scrollHeight-8,moved:Math.abs(e.scrollTop-before)>0};
+}'''
 REPLIES = re.compile(r'^(?:展开\s*(?:\d+\s*条)?\s*(?:回复|评论)|查看更多回复|查看\s*\d+\s*条回复|展开更多回复)$')
+LOADING = re.compile(r'^(?:加载中|正在加载|加载更多中)[…\.。\s]*$')
 
-def scan(page, target, delay=1000, scan_timeout=1800):
+
+def reply_controls(root):
+    """Never interpret an arbitrary '展开更多' as a reply pagination control."""
+    result=[]
+    for button in visible(root.locator('button, [role="button"]')):
+        label=button.inner_text().strip()
+        if label!='展开更多' and not REPLIES.fullmatch(label):
+            continue
+        if button.evaluate('''(e,item)=>{
+            const row=e.closest(item), list=e.closest('[data-e2e=comment-list], .comment-mainContent'); if(!row||!list||!list.contains(row))return false;
+            if(e.closest('a, [data-e2e="video-item"], [data-e2e="note-item"], [data-e2e="recommend-list"]'))return false;
+            if(e.innerText.trim()!=='展开更多')return true;
+            const container=e.closest('.replyContainer');
+            return e.tagName==='BUTTON' && !!container && container.closest(item)===row;
+        }''', ITEM):
+            result.append(button)
+    return result
+
+
+def scan_loading(root, controls):
+    return (root.get_attribute('aria-busy')=='true' or
+            bool(visible(root.locator('[aria-busy="true"], [role="progressbar"]'))) or
+            bool(visible(root.get_by_text(LOADING,exact=True))) or
+            any(not c.is_enabled() for c in controls))
+
+
+def scan_execution_allowed(meta):
+    return meta.get('scan_status')=='observed_end' and not meta.get('max_visible_unresolved_rows')
+
+
+def scan(page, target, delay=1000, scan_timeout=1800, *, progress_timeout=8):
+    from collections import Counter
     guard(page,target,VIDEO)
-    if not visible(page.locator(ROOT)):
-        icons=visible(page.locator('[data-e2e="feed-comment-icon"]'))
-        if len(icons)==1: icons[0].click()
-    try: page.locator(ROOT).first.wait_for(state='visible',timeout=15000)
-    except PWTimeout: raise Stop('Comment list not found; video/login/UI adapter needs inspection')
-    start=time.monotonic(); seen={}; stable=0; unresolved=0
-    while stable<3:
-        if time.monotonic()-start>scan_timeout: raise Stop('Scan timed out; coverage not established; no blocks executed')
-        guard(page,target,VIDEO); root=root_for(page); before=len(seen)
-        def capture():
-            nonlocal unresolved
-            rows=root.evaluate(COLLECT,ITEM); unresolved=max(unresolved, sum(x is None or canonical(x,PROFILE) is None for x in rows))
-            for x in rows:
-                url=canonical(x,PROFILE)
-                if url: seen[url]=None
-        capture()
-        # Only exact visible expand-replies controls within the identified comment list.
-        replies=visible(root.get_by_text(REPLIES,exact=True)); expanded=False
-        if replies:
-            replies[0].click(timeout=5000); wait(page,delay); expanded=True; capture()
-        scroll=root.evaluate(SCROLL); wait(page,delay); capture()
-        stable=stable+1 if not expanded and len(seen)==before and scroll['bottom'] else 0
-        print(json.dumps({'event':'scan','unique':len(seen),'stable':stable},ensure_ascii=False),flush=True)
-    author=find_author(page)
-    return list(seen), {'max_visible_unresolved_rows':unresolved,'coverage':'observed only; not guaranteed complete','author':author}
+    deadline=time.monotonic()+scan_timeout
+    seen={}; unresolved=0; stable=0; virtualized=False; clicks=0; reason=None
+    poll=max(20,min(delay,250))
+
+    def snapshot():
+        nonlocal unresolved
+        guard(page,target,VIDEO)
+        root=root_for(page)
+        rows=root.evaluate(COLLECT,ITEM)
+        unresolved=max(unresolved,sum(canonical(x,PROFILE) is None for x in rows))
+        for x in rows:
+            url=canonical(x,PROFILE)
+            if url:seen[url]=None
+        keys=Counter(root.evaluate(ROW_KEYS,ITEM))
+        controls=reply_controls(root)
+        return root,keys,controls,scan_loading(root,controls)
+
+    def pause(until):
+        remaining=min(until,deadline)-time.monotonic()
+        if remaining>0:wait(page,min(poll,max(1,int(remaining*1000))))
+
+    def settle(before, until, owner=None):
+        """Observe during loading; never click again until new rows settle."""
+        last=None; quiet_since=None; progress=False
+        while time.monotonic()<min(until,deadline):
+            pause(until)
+            try:
+                state=snapshot()
+                _,keys,controls,busy=state
+                current=Counter(owner.evaluate(ROW_KEYS,ITEM)) if owner is not None else keys
+            except (Stop, PWTimeout):
+                # A missing list can be transient; a changed target or platform
+                # verification must still abort immediately.
+                guard(page,target,VIDEO)
+                last=None; quiet_since=None
+                continue
+            if owner is not None and not owner.evaluate('e=>e.isConnected'):
+                return None, 'reply_owner_detached'
+            progress=progress or bool(current-before)
+            signature=(current,len(controls),busy)
+            if signature!=last:quiet_since=time.monotonic();last=signature
+            if not busy and quiet_since is not None and time.monotonic()-quiet_since>=max(.04,delay/1000):
+                if owner is None or progress:return state,None
+        return None, 'scan_timeout' if time.monotonic()>=deadline else ('reply_no_progress' if owner is not None and not progress else 'loading_unsettled')
+
+    try:
+        if not visible(page.locator(ROOT)):
+            icons=visible(page.locator('[data-e2e="feed-comment-icon"]'))
+            if len(icons)==1:icons[0].click(timeout=max(1,min(5000,int((deadline-time.monotonic())*1000))))
+        page.locator(ROOT).first.wait_for(state='visible',timeout=max(1,min(15000,int((deadline-time.monotonic())*1000))))
+        initial_until=min(deadline,time.monotonic()+progress_timeout)
+        while True:
+            try:
+                root,keys,controls,busy=snapshot();break
+            except Stop:
+                guard(page,target,VIDEO)
+                if time.monotonic()>=initial_until:raise
+                pause(initial_until)
+        reset=root.evaluate(SCROLL,True)
+        if reset['moved'] or busy:
+            state,reason=settle(keys,min(deadline,time.monotonic()+progress_timeout))
+            if state:
+                root,new,controls,busy=state;virtualized|=bool(keys-new);keys=new
+        stuck=0
+        while reason is None and stable<3:
+            if time.monotonic()>=deadline:reason='scan_timeout';break
+            root,now,controls,busy=snapshot();virtualized|=bool(keys-now);keys=now
+            if busy:
+                state,reason=settle(keys,min(deadline,time.monotonic()+progress_timeout))
+                if state:
+                    root,new,controls,busy=state;virtualized|=bool(keys-new);keys=new
+                continue
+            if controls:
+                owner=controls[0].evaluate_handle('(e,item)=>e.closest(item)',ITEM).as_element()
+                if owner is None:reason='reply_owner_missing';break
+                before=Counter(owner.evaluate(ROW_KEYS,ITEM))
+                controls[0].click(timeout=max(1,min(5000,int((deadline-time.monotonic())*1000))))
+                clicks+=1
+                state,reason=settle(before,min(deadline,time.monotonic()+progress_timeout),owner)
+                owner.dispose()
+                if state:
+                    root,new,controls,busy=state;virtualized|=bool(keys-new);keys=new
+                stable=0;stuck=0
+                continue
+            scroll=root.evaluate(SCROLL,False)
+            state,reason=settle(keys,min(deadline,time.monotonic()+progress_timeout))
+            if state:
+                root,new,controls,busy=state
+                changed=new!=keys;virtualized|=bool(keys-new);keys=new
+                stable=stable+1 if scroll['bottom'] and not changed and not controls else 0
+                stuck=stuck+1 if not scroll['bottom'] and not scroll['moved'] and not changed else 0
+                if stuck>=3:reason='scroll_no_progress'
+            print(json.dumps({'event':'scan','unique':len(seen),'stable':stable},ensure_ascii=False),flush=True)
+    except (Stop,PWTimeout):
+        guard(page,target,VIDEO)
+        reason='comment_list_unavailable' if time.monotonic()<deadline else 'scan_timeout'
+    # Even reaching a stable observed end does not prove that every comment was loaded.
+    if reason is None and virtualized:reason='virtualized_coverage_unverified'
+    if reason is None and unresolved:reason='unresolved_comment_rows'
+    status='incomplete' if reason else 'observed_end'
+    return list(seen), {'max_visible_unresolved_rows':unresolved,'coverage':'observed only; not guaranteed complete',
+                        'author':find_author(page),'scan_status':status,'scan_stop_reason':reason,
+                        'virtualized_or_removed_rows':virtualized,'reply_clicks':clicks}
 
 AUTHOR = '[data-e2e="video-author"], [data-e2e="video-author-name"], [data-e2e="feed-video-author"], [data-e2e="video-detail-author"], [data-e2e="video-info-author"], [data-e2e="note-author"], [data-e2e="note-author-name"], [data-e2e="user-info"], .user-info'
 HEADER = '[data-e2e="user-header"], [data-e2e="user-info"], [data-e2e="profile-header"], [data-e2e="user-profile-header"], .user-header, .profile-header'
@@ -288,16 +411,30 @@ def main():
                     input('Complete login in the browser, then press Enter here. Session remains local. '); return 0
                 urls,meta=scan(page,target,a.delay_ms,a.scan_timeout)
                 observed = set(urls)
-                urls, guarded = prepare_targets(urls, meta['author'], must_order=a.command=='block',
-                                                exclude_author=a.exclude_author, protected=protected)
-                urls=select_only_profile(urls, observed, guarded, a.only_profile)
                 meta['only_profile']=canonical(a.only_profile, PROFILE) if a.only_profile else None
                 meta['observed_unique']=len(observed)
                 meta['exclude_author']=a.exclude_author
+                guarded=set(protected)
+                if a.exclude_author and meta['author']:guarded.add(meta['author'])
+                try:
+                    urls, guarded = prepare_targets(urls, meta['author'], must_order=a.command=='block',
+                                                    exclude_author=a.exclude_author, protected=protected)
+                    urls=select_only_profile(urls, observed, guarded, a.only_profile)
+                except Stop as e:
+                    meta['scan_status']='incomplete'
+                    meta['scan_stop_reason']=meta['scan_stop_reason'] or 'target_plan_rejected'
+                    meta['target_plan_error']=str(e)
+                    urls=[]
                 meta['protected_skipped']=len(observed.intersection(guarded))
+                meta['observed_eligible']=len(urls)
+                if not scan_execution_allowed(meta):urls=[]
                 path=Path(a.report or f'unsee-{time.time_ns()}.jsonl'); path.parent.mkdir(parents=True,exist_ok=True)
                 with path.open('x',encoding='utf-8') as f:
-                    f.write(json.dumps({'event':'scan_complete','video':target,'targets':urls,**meta},ensure_ascii=False)+'\n'); f.flush(); os.fsync(f.fileno())
+                    f.write(json.dumps({'event':'scan_complete' if scan_execution_allowed(meta) else 'scan_incomplete','video':target,'targets':urls,**meta},ensure_ascii=False)+'\n'); f.flush(); os.fsync(f.fileno())
+                    if not scan_execution_allowed(meta):
+                        summary={'event':'summary','found':len(urls),'report':str(path),'halted':True,**meta}
+                        f.write(json.dumps(summary,ensure_ascii=False)+'\n');f.flush();os.fsync(f.fileno())
+                        print(json.dumps(summary,ensure_ascii=False)); return 2
                     if a.command=='scan': print(json.dumps({'event':'summary','found':len(urls),'report':str(path),**meta},ensure_ascii=False)); return 0
                     p=ctx.new_page(); counts,halted=run_queue(p,urls,f,a.delay_ms,guarded)
                     summary={'event':'summary','found':len(urls),'counts':counts,'unprocessed':len(urls)-sum(counts.values()),'halted':halted,'report':str(path),**meta}; f.write(json.dumps(summary,ensure_ascii=False)+'\n'); print(json.dumps(summary,ensure_ascii=False)); return 2 if halted else 0
