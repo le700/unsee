@@ -10,7 +10,7 @@ ROOT = '[data-e2e="comment-list"], .comment-mainContent'
 CONTROLS = 'button, [role="button"], [role="menuitem"], li'
 RISK = re.compile('验证码|安全验证|操作频繁|操作受限|黑名单已满|达到上限|请先登录|登录后操作')
 PROFILE = re.compile(r'/user/[A-Za-z0-9_-]+/?$')
-VIDEO = re.compile(r'/video/\d+/?$')
+VIDEO = re.compile(r'/(?:video|note)/\d+/?$')
 
 class Stop(Exception): pass
 
@@ -91,10 +91,11 @@ def scan(page, target, delay=1000, scan_timeout=1800):
     author=find_author(page)
     return list(seen), {'max_visible_unresolved_rows':unresolved,'coverage':'observed only; not guaranteed complete','author':author}
 
-AUTHOR = '[data-e2e="video-author"], [data-e2e="video-author-name"], [data-e2e="feed-video-author"], [data-e2e="video-detail-author"], [data-e2e="video-info-author"]'
+AUTHOR = '[data-e2e="video-author"], [data-e2e="video-author-name"], [data-e2e="feed-video-author"], [data-e2e="video-detail-author"], [data-e2e="video-info-author"], [data-e2e="note-author"], [data-e2e="note-author-name"]'
 HEADER = '[data-e2e="user-header"], [data-e2e="user-info"], [data-e2e="profile-header"], [data-e2e="user-profile-header"], .user-header, .profile-header'
 MORE = '[data-e2e="user-more"], [data-e2e="profile-more"], [data-e2e="user-more-button"], [data-e2e="user-action-more"]'
-BLOCKED_TEXT = re.compile(r'^(已拉黑|拉黑成功|你已经拉黑对方|你已拉黑对方)[！!。]?$')
+BLOCKED_TEXT = re.compile(r'^(已拉黑|拉黑成功|你(?:已经|已)拉黑对方(?:[，,]\s*无法查看其作品)?)[！!。]?$')
+FULL_BLOCKED_TEXT = re.compile(r'^你(?:已经|已)拉黑对方[，,]\s*无法查看其作品[！!。]?$')
 
 def find_author(page):
     urls=page.locator(AUTHOR).evaluate_all("""els => els.flatMap(e=>{
@@ -108,20 +109,60 @@ def order_targets(targets,author):
     if not author or canonical(author,PROFILE)!=author: raise Stop('Video author not uniquely identified; no blocks executed')
     return [v for v in dict.fromkeys(targets) if v!=author]+[author]
 
+# Recognize three disconnected, similarly sized, aligned filled dots in a single SVG path.
+# Sample the actual geometry, not the arbitrary path command syntax.
+DOT_PATH = r"""button => {
+    const paths=button.querySelectorAll('svg path');
+    if(paths.length!==1)return false;
+    const p=paths[0]; if(getComputedStyle(p).fill==='none')return false;
+    const b=p.getBBox(); if(!b.width||!b.height)return false;
+    const N=60, grid=new Uint8Array(N*N), components=[];
+    for(let y=0;y<N;y++)for(let x=0;x<N;x++){
+        if(p.isPointInFill(new DOMPoint(b.x+(x+.5)*b.width/N,b.y+(y+.5)*b.height/N)))grid[y*N+x]=1;
+    }
+    for(let i=0;i<grid.length;i++)if(grid[i]){
+        let q=[i], x0=N,y0=N,x1=0,y1=0;grid[i]=0;
+        for(let j=0;j<q.length;j++){
+            const k=q[j],x=k%N,y=Math.floor(k/N);
+            x0=Math.min(x0,x);x1=Math.max(x1,x);y0=Math.min(y0,y);y1=Math.max(y1,y);
+            for(const n of [x>0?k-1:-1,x<N-1?k+1:-1,y>0?k-N:-1,y<N-1?k+N:-1])if(n>=0&&grid[n]){grid[n]=0;q.push(n);}
+        }
+        components.push({x:(x0+x1+1)*b.width/(2*N),y:(y0+y1+1)*b.height/(2*N),w:(x1-x0+1)*b.width/N,h:(y1-y0+1)*b.height/N});
+    }
+    if(components.length!==3)return false;
+    const d=components.flatMap(c=>[c.w,c.h]); if(Math.max(...d)>1.65*Math.min(...d))return false;
+    const size=Math.max(...d);
+    const aligned=(axis,cross)=>{
+        const v=components.slice().sort((a,b)=>a[axis]-b[axis]);
+        const gaps=[v[1][axis]-v[0][axis],v[2][axis]-v[1][axis]];
+        return Math.max(...v.map(c=>c[cross]))-Math.min(...v.map(c=>c[cross]))<size*.5&&Math.min(...gaps)>size*.9&&Math.max(...gaps)<1.4*Math.min(...gaps);
+    };
+    return aligned('x','y')||aligned('y','x');
+}"""
+
 def find_more(page):
     named=page.get_by_role('button',name=re.compile(r'^(更多|更多操作|更多设置|…|⋯|\.\.\.)$')).or_(page.locator('[aria-label="更多"], [aria-label="更多操作"], [title="更多"], [title="更多操作"]')).or_(page.locator(MORE))
-    # Unlabelled icon fallback only within the profile header: inline SVG with three aligned circles.
-    icon=page.locator(HEADER).locator('button, [role="button"]').filter(has=page.locator('svg:has(circle:nth-of-type(3)):not(:has(circle:nth-of-type(4)))'))
-    candidates=named.or_(icon)
-    return one(candidates,'profile more menu')
+    candidates=visible(named)
+    if candidates:return one(named,'profile more menu')
+    scope=page.locator(HEADER)
+    if not visible(scope):scope=page.locator('main, [role="main"]')
+    icons=[]
+    for button in visible(scope.locator('button, [role="button"]').filter(has=page.locator('svg'))):
+        if button.evaluate("e => !!e.closest('a, [data-e2e=comment-list], [data-e2e=comment-item], [data-e2e=video-item], [data-e2e=note-item]')"):continue
+        if button.locator('svg:has(circle:nth-of-type(3)):not(:has(circle:nth-of-type(4)))').count() or button.evaluate(DOT_PATH):icons.append(button)
+    if len(icons)!=1:raise Stop(f'profile more icon: expected one, found {len(icons)}')
+    return icons[0]
 
 def blocked_state(page):
     if len(exact(page,{'解除拉黑','取消拉黑'}))==1:return True
     status=page.locator('[role="alert"], [role="status"], [data-e2e="user-block-status"], [data-e2e="block-status"]')
     if any(BLOCKED_TEXT.fullmatch(e.inner_text().strip()) for e in visible(status)):return True
-    # Plain text status in a recognized profile header; never inspect arbitrary biography/comment text.
     plain=page.locator(HEADER).get_by_text(re.compile(r'^(你已经拉黑对方|你已拉黑对方)[！!。]?$'),exact=True)
-    return bool(visible(plain))
+    if visible(plain):return True
+    for e in visible(page.get_by_text(FULL_BLOCKED_TEXT,exact=True)):
+        if not e.evaluate("e => !!e.closest('a, [contenteditable], [data-e2e*=comment], [data-e2e*=bio], [data-e2e*=signature], [data-e2e=video-item], [data-e2e=note-item], .bio, .signature')"):
+            return True
+    return False
 
 def block_one(page,target,delay=1000):
     def result(status, reason=None): return dict(status=status,**({'reason':reason} if reason else {}))
@@ -170,7 +211,7 @@ def main():
     a=ap.parse_args(); target=None
     if a.command!='login':
         target=canonical(a.video,VIDEO)
-        if not target: ap.error('Use a full https://www.douyin.com/video/<id> URL, not a short link')
+        if not target: ap.error('Use a full https://www.douyin.com/video/<id> or /note/<id> URL, not a short link')
     if a.delay_ms<500: ap.error('delay-ms must be >=500')
     if a.command=='login' and a.headless: ap.error('Login requires a visible browser')
     profile=Path(a.profile).expanduser().resolve(); profile.mkdir(parents=True,exist_ok=True,mode=0o700)
