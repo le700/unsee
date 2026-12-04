@@ -75,3 +75,38 @@ class DoctorCoreTests(unittest.TestCase):
                 result=d.probe(None,backend_importable=True,protocol_version='0.1')
                 self.assertIs(result['browser_installed'],True)
                 self.assertEqual(result['browser_probe_source'],'managed_cache')
+
+    def test_cache_clues_do_not_require_home(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            base = Path(tmp); package = base / 'pkg'; package.mkdir()
+            (package / 'browsers.json').write_text(json.dumps({'browsers': [{'name': 'chromium', 'revision': '1200'}]}))
+            cases = [
+                ('Windows', {'PLAYWRIGHT_BROWSERS_PATH': '0', 'LOCALAPPDATA': str(base / 'ignored')}, package / '.local-browsers', 'chrome-win64/chrome.exe'),
+                ('Windows', {'PLAYWRIGHT_BROWSERS_PATH': str(base / 'absolute')}, base / 'absolute', 'chrome-win64/chrome.exe'),
+                ('Windows', {'PLAYWRIGHT_BROWSERS_PATH': 'relative', 'INIT_CWD': str(base)}, base / 'relative', 'chrome-win64/chrome.exe'),
+                ('Windows', {'LOCALAPPDATA': str(base / 'local')}, base / 'local/ms-playwright', 'chrome-win64/chrome.exe'),
+                ('Linux', {'XDG_CACHE_HOME': str(base / 'xdg')}, base / 'xdg/ms-playwright', 'chrome-linux64/chrome'),
+            ]
+            for system, env, cache, executable in cases:
+                with self.subTest(system=system, env=env), patch('runner_doctor.importlib.metadata.distribution') as dist, patch('runner_doctor.platform.system', return_value=system), patch('runner_doctor.platform.machine', return_value='AMD64'), patch.dict('os.environ', env, clear=True), patch('runner_doctor.Path.home', side_effect=RuntimeError('Could not determine home directory.')) as home:
+                    dist.return_value.version = '1.57.0'; dist.return_value.locate_file.return_value = package
+                    result = d.probe(None, backend_importable=True, protocol_version='0.1')
+                    self.assertIs(result['browser_installed'], False)
+                    path = cache / 'chromium-1200' / executable
+                    path.parent.mkdir(parents=True); path.touch()
+                    result = d.probe(None, backend_importable=True, protocol_version='0.1')
+                    self.assertIs(result['browser_installed'], True)
+                    self.assertEqual(result['browser_probe_source'], 'managed_cache')
+                    home.assert_not_called()
+
+    def test_unknown_home_without_cache_clues_is_unknown(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            package = Path(tmp)
+            (package / 'browsers.json').write_text(json.dumps({'browsers': [{'name': 'chromium', 'revision': '1200'}]}))
+            with patch('runner_doctor.importlib.metadata.distribution') as dist, patch('runner_doctor.platform.system', return_value='Windows'), patch('runner_doctor.platform.machine', return_value='AMD64'), patch.dict('os.environ', {}, clear=True), patch('runner_doctor.Path.home', side_effect=RuntimeError('Could not determine home directory.')) as home:
+                dist.return_value.version = '1.57.0'; dist.return_value.locate_file.return_value = package
+                result = d.probe(None, backend_importable=True, protocol_version='0.1')
+                self.assertIsNone(result['browser_installed'])
+                self.assertEqual(result['browser_probe_source'], 'unknown_layout')
+                self.assertFalse(result['driver_started'])
+                home.assert_called_once_with()
