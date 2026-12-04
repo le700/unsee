@@ -110,6 +110,25 @@ def order_targets(targets,author,exclude_author=False):
     if not author or canonical(author,PROFILE)!=author: raise Stop('Video author not uniquely identified; no blocks executed')
     return [v for v in dict.fromkeys(targets) if v!=author]+([] if exclude_author else [author])
 
+def protected_profiles(values):
+    result = set()
+    for raw in values:
+        url = canonical(raw, PROFILE)
+        if not url:
+            raise Stop('Invalid protected profile; use a full Douyin profile URL')
+        result.add(url)
+    return result
+
+
+def prepare_targets(targets, author, *, must_order=False, exclude_author=False, protected=()):
+    protected = set(protected)
+    if must_order or exclude_author:
+        targets = order_targets(targets, author, exclude_author)
+    if exclude_author:
+        protected.add(author)
+    return [v for v in targets if v not in protected], protected
+
+
 # Recognize three disconnected, similarly sized, aligned filled dots in a single SVG path.
 # Sample the actual geometry, not the arbitrary path command syntax.
 DOT_PATH = r"""button => {
@@ -207,9 +226,12 @@ def block_one(page,target,delay=1000):
     except Stop as e: return result('halt',str(e))
     except Exception as e: return result('unknown' if attempted else 'halt',str(e).splitlines()[0])
 
-def run_queue(page, targets, report, delay):
+def run_queue(page, targets, report, delay, protected=()):
+    targets = tuple(dict.fromkeys(targets))
+    if set(targets).intersection(protected):
+        raise Stop('Protected profile in execution queue; no blocks executed')
     counts={}; halted=False
-    for i,target in enumerate(dict.fromkeys(targets),1):
+    for i,target in enumerate(targets,1):
         if canonical(target,PROFILE)!=target: raise Stop('Invalid profile target')
         r=block_one(page,target,delay); row={'event':'result','index':i,'url':target,**r}
         report.write(json.dumps(row,ensure_ascii=False)+'\n'); report.flush(); os.fsync(report.fileno())
@@ -222,13 +244,17 @@ def main():
     ap.add_argument('--profile',default=str(Path.home()/'.unsee'/'browser')); ap.add_argument('--browser',default=None,help='Path to Chromium executable (optional)'); ap.add_argument('--headless',action='store_true'); ap.add_argument('--delay-ms',type=int,default=1000)
     sub=ap.add_subparsers(dest='command',required=True); sub.add_parser('login');
     for name in ['scan','block']:
-        p=sub.add_parser(name); p.add_argument('video'); p.add_argument('--report',default=None); p.add_argument('--scan-timeout',type=int,default=1800); p.add_argument('--exclude-author',action='store_true',help='Never block the identified post author')
+        p=sub.add_parser(name); p.add_argument('video'); p.add_argument('--report',default=None); p.add_argument('--scan-timeout',type=int,default=1800); p.add_argument('--exclude-author',action='store_true',help='Never block the identified post author'); p.add_argument('--protect-profile', action='append', default=[], metavar='URL', help='Never block this Douyin profile; repeat as needed')
     a=ap.parse_args(); target=None
     if a.command!='login':
         target=canonical(a.video,VIDEO)
         if not target: ap.error('Use a full https://www.douyin.com/video/<id> or /note/<id> URL, not a short link')
     if a.delay_ms<500: ap.error('delay-ms must be >=500')
     if a.command=='login' and a.headless: ap.error('Login requires a visible browser')
+    try:
+        protected=protected_profiles(getattr(a, 'protect_profile', ()))
+    except Stop as e:
+        ap.error(str(e))
     profile=Path(a.profile).expanduser().resolve(); profile.mkdir(parents=True,exist_ok=True,mode=0o700)
     executable=a.browser or shutil.which('chromium') or shutil.which('chromium-browser')
     try:
@@ -240,13 +266,16 @@ def main():
                 if a.command=='login':
                     input('Complete login in the browser, then press Enter here. Session remains local. '); return 0
                 urls,meta=scan(page,target,a.delay_ms,a.scan_timeout)
-                if a.command=='block' or a.exclude_author: urls=order_targets(urls,meta['author'],a.exclude_author)
+                observed = set(urls)
+                urls, guarded = prepare_targets(urls, meta['author'], must_order=a.command=='block',
+                                                exclude_author=a.exclude_author, protected=protected)
                 meta['exclude_author']=a.exclude_author
+                meta['protected_skipped']=len(observed.intersection(guarded))
                 path=Path(a.report or f'unsee-{time.time_ns()}.jsonl'); path.parent.mkdir(parents=True,exist_ok=True)
                 with path.open('x',encoding='utf-8') as f:
                     f.write(json.dumps({'event':'scan_complete','video':target,'targets':urls,**meta},ensure_ascii=False)+'\n'); f.flush(); os.fsync(f.fileno())
                     if a.command=='scan': print(json.dumps({'event':'summary','found':len(urls),'report':str(path),**meta},ensure_ascii=False)); return 0
-                    p=ctx.new_page(); counts,halted=run_queue(p,urls,f,a.delay_ms)
+                    p=ctx.new_page(); counts,halted=run_queue(p,urls,f,a.delay_ms,guarded)
                     summary={'event':'summary','found':len(urls),'counts':counts,'unprocessed':len(urls)-sum(counts.values()),'halted':halted,'report':str(path),**meta}; f.write(json.dumps(summary,ensure_ascii=False)+'\n'); print(json.dumps(summary,ensure_ascii=False)); return 2 if halted else 0
             finally: ctx.close()
     except KeyboardInterrupt: print('Stopped by user; previous recorded results are retained.',file=sys.stderr); return 130
