@@ -129,6 +129,16 @@ def prepare_targets(targets, author, *, must_order=False, exclude_author=False, 
     return [v for v in targets if v not in protected], protected
 
 
+def select_only_profile(targets, observed, protected, raw=None):
+    """Restrict a fresh scan to one explicitly approved, unprotected account."""
+    if raw is None:
+        return list(targets)
+    url = canonical(raw, PROFILE)
+    if not url or url in protected or url not in observed or url not in targets:
+        raise Stop('Selected profile is invalid, protected or absent from this scan; no blocks executed')
+    return [url]
+
+
 # Recognize three disconnected, similarly sized, aligned filled dots in a single SVG path.
 # Sample the actual geometry, not the arbitrary path command syntax.
 DOT_PATH = r"""button => {
@@ -161,11 +171,19 @@ DOT_PATH = r"""button => {
 }"""
 
 def find_more(page):
-    named=page.get_by_role('button',name=re.compile(r'^(更多|更多操作|更多设置|…|⋯|\.\.\.)$')).or_(page.locator('[aria-label="更多"], [aria-label="更多操作"], [title="更多"], [title="更多操作"]')).or_(page.locator(MORE))
+    # Prefer the actual profile action container when present. Never fall back
+    # to another page region when the recognized container is ambiguous.
+    detail=page.locator('#user_detail_element')
+    if detail.count():
+        if detail.count()!=1 or not detail.is_visible():
+            raise Stop('Profile action container hidden or ambiguous')
+        scope=detail
+    else:
+        scope=page.locator('body')
+    named=scope.get_by_role('button',name=re.compile(r'^(更多|更多操作|更多设置|…|⋯|\.\.\.)$')).or_(scope.locator('[aria-label="更多"], [aria-label="更多操作"], [title="更多"], [title="更多操作"]')).or_(scope.locator(MORE))
     candidates=visible(named)
     if candidates:return one(named,'profile more menu')
-    # Search the whole profile, not only a recognized header. Reject unrelated regions.
-    scope=page.locator("body")
+    # Fallback for older fixtures/layouts when the action container is absent.
     icons=[]
     for button in visible(scope.locator('button, [role="button"]').filter(has=page.locator('svg'))):
         if button.evaluate("e => !!e.closest('a, nav, aside, footer, [role=navigation], [role=dialog], [data-e2e=comment-list], [data-e2e=comment-item], [data-e2e=video-item], [data-e2e=note-item], .comment-item, .comment-mainContent')"):continue
@@ -187,8 +205,7 @@ def blocked_state(page):
 def find_block_confirmation(page):
     # The real profile uses a roleless panel. Require the block-specific
     # explanation and both exact buttons in the same visible panel.
-    panels = page.locator('[role="dialog"], dialog').or_(
-        page.locator(SITE_BLOCK_PANEL).filter(has_text=re.compile(r'拉黑后[，,]')))
+    panels = page.locator('[role="dialog"], dialog').or_(page.locator(SITE_BLOCK_PANEL))
     dialogs = [d for d in visible(panels) if '拉黑' in d.inner_text()]
     if not dialogs: return None
     if len(dialogs) != 1: raise Stop('Ambiguous confirmation dialog')
@@ -196,7 +213,8 @@ def find_block_confirmation(page):
     buttons = exact(d, {'确认拉黑', '确定拉黑', '确认', '确定', '拉黑'})
     if len(buttons) != 1: raise Stop('Cannot identify unique confirmation')
     if not d.evaluate("""e => e.matches('[role="dialog"], dialog')"""):
-        if buttons[0].inner_text().strip() != '确认拉黑' or len(exact(d, {'取消'})) != 1:
+        if (not re.search(r'拉黑后[，,]', d.inner_text()) or
+                buttons[0].inner_text().strip() != '确认拉黑' or len(exact(d, {'取消'})) != 1):
             raise Stop('Cannot verify the roleless block confirmation')
     return buttons[0]
 
@@ -230,9 +248,10 @@ def run_queue(page, targets, report, delay, protected=()):
     targets = tuple(dict.fromkeys(targets))
     if set(targets).intersection(protected):
         raise Stop('Protected profile in execution queue; no blocks executed')
+    if any(canonical(target, PROFILE) != target for target in targets):
+        raise Stop('Invalid profile target; no blocks executed')
     counts={}; halted=False
     for i,target in enumerate(targets,1):
-        if canonical(target,PROFILE)!=target: raise Stop('Invalid profile target')
         r=block_one(page,target,delay); row={'event':'result','index':i,'url':target,**r}
         report.write(json.dumps(row,ensure_ascii=False)+'\n'); report.flush(); os.fsync(report.fileno())
         print(json.dumps(row,ensure_ascii=False),flush=True); counts[r['status']]=counts.get(r['status'],0)+1
@@ -244,11 +263,13 @@ def main():
     ap.add_argument('--profile',default=str(Path.home()/'.unsee'/'browser')); ap.add_argument('--browser',default=None,help='Path to Chromium executable (optional)'); ap.add_argument('--headless',action='store_true'); ap.add_argument('--delay-ms',type=int,default=1000)
     sub=ap.add_subparsers(dest='command',required=True); sub.add_parser('login');
     for name in ['scan','block']:
-        p=sub.add_parser(name); p.add_argument('video'); p.add_argument('--report',default=None); p.add_argument('--scan-timeout',type=int,default=1800); p.add_argument('--exclude-author',action='store_true',help='Never block the identified post author'); p.add_argument('--protect-profile', action='append', default=[], metavar='URL', help='Never block this Douyin profile; repeat as needed')
+        p=sub.add_parser(name); p.add_argument('video'); p.add_argument('--report',default=None); p.add_argument('--scan-timeout',type=int,default=1800); p.add_argument('--exclude-author',action='store_true',help='Never block the identified post author'); p.add_argument('--protect-profile', action='append', default=[], metavar='URL', help='Never block this Douyin profile; repeat as needed'); p.add_argument('--only-profile', metavar='URL', help='Restrict a fresh scan to one explicitly approved profile; requires --exclude-author')
     a=ap.parse_args(); target=None
     if a.command!='login':
         target=canonical(a.video,VIDEO)
         if not target: ap.error('Use a full https://www.douyin.com/video/<id> or /note/<id> URL, not a short link')
+    if getattr(a, 'only_profile', None) is not None and not a.exclude_author:
+        ap.error('--only-profile requires --exclude-author')
     if a.delay_ms<500: ap.error('delay-ms must be >=500')
     if a.command=='login' and a.headless: ap.error('Login requires a visible browser')
     try:
@@ -269,6 +290,9 @@ def main():
                 observed = set(urls)
                 urls, guarded = prepare_targets(urls, meta['author'], must_order=a.command=='block',
                                                 exclude_author=a.exclude_author, protected=protected)
+                urls=select_only_profile(urls, observed, guarded, a.only_profile)
+                meta['only_profile']=canonical(a.only_profile, PROFILE) if a.only_profile else None
+                meta['observed_unique']=len(observed)
                 meta['exclude_author']=a.exclude_author
                 meta['protected_skipped']=len(observed.intersection(guarded))
                 path=Path(a.report or f'unsee-{time.time_ns()}.jsonl'); path.parent.mkdir(parents=True,exist_ok=True)
