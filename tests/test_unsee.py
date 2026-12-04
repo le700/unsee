@@ -144,6 +144,22 @@ class BrowserTests(unittest.TestCase):
         with self.assertRaises(Stop): root_for(self.page)
 
 class CoreTests(unittest.TestCase):
+    def test_protected_profiles_normalize_and_reject_unknown_scope(self):
+        self.assertEqual(protected_profiles([A+'/?from=comment', A]), {A})
+        with self.assertRaises(Stop):
+            protected_profiles([A, 'https://example.com/user/alice'])
+
+    def test_author_and_explicit_protection_precede_queue(self):
+        self.assertEqual(prepare_targets([A, B, C], A, must_order=True,
+                                         exclude_author=True, protected={B}), ([C], {A, B}))
+        self.assertEqual(prepare_targets([B, C], A, must_order=True, protected={A}), ([B, C], {A}))
+
+    def test_protection_in_queue_stops_before_first_write(self):
+        with tempfile.TemporaryFile(mode='w+', encoding='utf-8') as f, patch('unsee.block_one') as block:
+            with self.assertRaisesRegex(Stop, 'no blocks executed'):
+                run_queue(None, [B, A], f, 0, protected={A})
+            block.assert_not_called()
+
     def test_roleless_confirmation_guard(self):
         page, panel, confirm, cancel = (MagicMock() for _ in range(4))
         panel.inner_text.return_value = '拉黑后，对方将无法搜索到你 取消 确认拉黑'
