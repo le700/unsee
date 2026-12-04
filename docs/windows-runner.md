@@ -80,3 +80,21 @@ An Agent with a supported local command execution interface on the user's PC cou
 ## Test evidence
 
 Local Linux: Python 3.13.5, Playwright 1.57.0, Chromium 144.0.7559.96; 60 tests (39 Chromium, 21 pure logic/protocol), 33.460 seconds; see ROUND4-TEST-RESULTS.txt. Third round CI 47398500191 independently passed 51 tests. Fourth round Windows/Linux CI is separately checked by exact commit. No real Douyin actions or login occurred in development.
+
+## Round 5: static doctor diagnostics
+
+The supported and pinned Playwright version remains 1.57.0. On the original round-4 commit, Linux Python 3.13.5 / Playwright 1.57.0 ran three CLI doctor and three stdio doctor invocations: all exited 0, one JSON line each, zero stderr bytes. The reported pending-task / TargetClosedError on babe's Python 3.12.16 / Playwright 1.62.0 was not reproduced locally; no claim about its exact cause or version-specific behavior is made.
+
+Doctor now uses installed distribution metadata, a static package manifest and executable file existence only. It does not start the Playwright driver or launch a browser, and does not suppress stderr. The scan backend import is optional for doctor; missing dependency is reported rather than preventing diagnosis. Other operations requiring it fail with playwright_dependency_unavailable.
+
+- probe_mode=static and driver_started=false: no Playwright driver initiated by doctor.
+- playwright_importable: scan backend imported successfully; not proof that its driver works.
+- playwright_version_pinned: true only for 1.57.0. Other versions are not certified.
+- browser_installed=true: a candidate full Chromium executable file exists (system path or recognized managed cache).
+- browser_installed=false: expected executable not found in recognized pinned-version cache; not an exhaustive system browser inventory.
+- browser_installed=null: installation status unknown (dependency/manifest missing, unsupported layout/version, or nonstandard configuration). Consult browser_probe_source.
+- browser_launch_tested, login_verified and remote_control remain false. Doctor success is diagnostic success, not readiness or authenticated-session proof.
+
+The managed cache lookup supports the pinned registry layout, standard OS cache paths, PLAYWRIGHT_BROWSERS_PATH (including 0), and relative overrides. No profile or credential files are inspected, and no paths are returned in the diagnostic response. Unknown versions do not get a guessed managed-cache layout. The separate offline fixture still validates actual browser startup; Windows-specific cache layouts were also exercised using synthetic directories.
+
+Local Linux full offline regression: 66/66, including 6 new doctor tests; 39 Chromium and 27 logic/protocol tests, 33.712 seconds, see ROUND5-TEST-RESULTS.txt. CI for this commit must be checked independently. The local Windows PC remains offline, and there is no verified supported babe-to-PC execution channel or logged-in Runner. These remain independent live-delivery gates. No remote write endpoint, external service, session migration or actual account action was added.
