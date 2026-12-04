@@ -1,15 +1,21 @@
 test_already (test_unsee.BrowserTests.test_already) ... ok
+test_already_without_menu (test_unsee.BrowserTests.test_already_without_menu) ... ok
 test_ambiguous_menu (test_unsee.BrowserTests.test_ambiguous_menu) ... ok
+test_author_detected_and_last (test_unsee.BrowserTests.test_author_detected_and_last) ... ok
+test_author_missing_or_ambiguous (test_unsee.BrowserTests.test_author_missing_or_ambiguous) ... ok
+test_author_not_in_comments (test_unsee.BrowserTests.test_author_not_in_comments) ... ok
+test_plain_blocked_status (test_unsee.BrowserTests.test_plain_blocked_status) ... ok
 test_platform_rejection (test_unsee.BrowserTests.test_platform_rejection) ... ok
 test_queue_stops_and_records (test_unsee.BrowserTests.test_queue_stops_and_records) ... ok
 test_scan_nested_dedupe_and_mentions (test_unsee.BrowserTests.test_scan_nested_dedupe_and_mentions) ... ok
 test_success (test_unsee.BrowserTests.test_success) ... ok
 test_two_comment_lists (test_unsee.BrowserTests.test_two_comment_lists) ... ok
 test_unknown (test_unsee.BrowserTests.test_unknown) ... ok
+test_unlabelled_more_icon (test_unsee.BrowserTests.test_unlabelled_more_icon) ... ok
 test_no_5000_cap (test_unsee.CoreTests.test_no_5000_cap) ... ok
 test_target_validation (test_unsee.CoreTests.test_target_validation) ... ok
 
 ----------------------------------------------------------------------
-Ran 10 tests in 6.028s
+Ran 16 tests in 7.603s
 
 OK
