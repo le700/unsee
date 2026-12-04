@@ -94,7 +94,36 @@ def scan(page, target, delay=1000, scan_timeout=1800):
 AUTHOR = '[data-e2e="video-author"], [data-e2e="video-author-name"], [data-e2e="feed-video-author"], [data-e2e="video-detail-author"], [data-e2e="video-info-author"]'
 HEADER = '[data-e2e="user-header"], [data-e2e="user-info"], [data-e2e="profile-header"], [data-e2e="user-profile-header"], .user-header, .profile-header'
 MORE = '[data-e2e="user-more"], [data-e2e="profile-more"], [data-e2e="user-more-button"], [data-e2e="user-action-more"]'
-BLOCKED_TEXT = re.compile(r'^(已拉黑|拉黑成功|你已经拉黑对方|你已拉黑对方)[！!。]?
+BLOCKED_TEXT = re.compile(r'^(已拉黑|拉黑成功|你已经拉黑对方|你已拉黑对方)[！!。]?$')
+
+def find_author(page):
+    urls=page.locator(AUTHOR).evaluate_all("""els => els.flatMap(e=>{
+        if(e.closest('[data-e2e=comment-list],.comment-mainContent,[data-e2e=comment-item],.comment-item'))return [];
+        return [e,...e.querySelectorAll('a[href]'),e.closest('a[href]')].filter(a=>a&&a.matches('a[href]')).map(a=>a.href);
+    })""")
+    ids={v for url in urls if (v:=canonical(url,PROFILE))}
+    return next(iter(ids)) if len(ids)==1 else None
+
+def order_targets(targets,author):
+    if not author or canonical(author,PROFILE)!=author: raise Stop('Video author not uniquely identified; no blocks executed')
+    return [v for v in dict.fromkeys(targets) if v!=author]+[author]
+
+def find_more(page):
+    named=page.get_by_role('button',name=re.compile(r'^(更多|更多操作|更多设置|…|⋯|\.\.\.)$')).or_(page.locator('[aria-label="更多"], [aria-label="更多操作"], [title="更多"], [title="更多操作"]')).or_(page.locator(MORE))
+    # Unlabelled icon fallback only within the profile header: inline SVG with three aligned circles.
+    icon=page.locator(HEADER).locator('button, [role="button"]').filter(has=page.locator('svg:has(circle:nth-of-type(3)):not(:has(circle:nth-of-type(4)))'))
+    candidates=named.or_(icon)
+    return one(candidates,'profile more menu')
+
+def blocked_state(page):
+    if len(exact(page,{'解除拉黑','取消拉黑'}))==1:return True
+    status=page.locator('[role="alert"], [role="status"], [data-e2e="user-block-status"], [data-e2e="block-status"]')
+    if any(BLOCKED_TEXT.fullmatch(e.inner_text().strip()) for e in visible(status)):return True
+    # Plain text status in a recognized profile header; never inspect arbitrary biography/comment text.
+    plain=page.locator(HEADER).get_by_text(re.compile(r'^(你已经拉黑对方|你已拉黑对方)[！!。]?$'),exact=True)
+    return bool(visible(plain))
+
+def block_one(page,target,delay=1000):
     def result(status, reason=None): return dict(status=status,**({'reason':reason} if reason else {}))
     attempted=False
     try:
@@ -156,251 +185,6 @@ def main():
                     input('Complete login in the browser, then press Enter here. Session remains local. '); return 0
                 urls,meta=scan(page,target,a.delay_ms,a.scan_timeout)
                 if a.command=='block': urls=order_targets(urls,meta['author'])
-                path=Path(a.report or f'unsee-{time.time_ns()}.jsonl'); path.parent.mkdir(parents=True,exist_ok=True)
-                with path.open('x',encoding='utf-8') as f:
-                    f.write(json.dumps({'event':'scan_complete','video':target,'targets':urls,**meta},ensure_ascii=False)+'\n'); f.flush(); os.fsync(f.fileno())
-                    if a.command=='scan': print(json.dumps({'event':'summary','found':len(urls),'report':str(path),**meta},ensure_ascii=False)); return 0
-                    p=ctx.new_page(); counts,halted=run_queue(p,urls,f,a.delay_ms)
-                    summary={'event':'summary','found':len(urls),'counts':counts,'unprocessed':len(urls)-sum(counts.values()),'halted':halted,'report':str(path),**meta}; f.write(json.dumps(summary,ensure_ascii=False)+'\n'); print(json.dumps(summary,ensure_ascii=False)); return 2 if halted else 0
-            finally: ctx.close()
-    except KeyboardInterrupt: print('Stopped by user; previous recorded results are retained.',file=sys.stderr); return 130
-    except Exception as e: print(f'Stopped: {e}',file=sys.stderr); return 2
-
-if __name__=='__main__': sys.exit(main())
-)
-
-def find_author(page):
-    urls=page.locator(AUTHOR).evaluate_all("""els => els.flatMap(e=>{
-        if(e.closest('[data-e2e=comment-list],.comment-mainContent,[data-e2e=comment-item],.comment-item'))return [];
-        return [e,...e.querySelectorAll('a[href]'),e.closest('a[href]')].filter(a=>a&&a.matches('a[href]')).map(a=>a.href);
-    })""")
-    ids={v for url in urls if (v:=canonical(url,PROFILE))}
-    return next(iter(ids)) if len(ids)==1 else None
-
-def order_targets(targets,author):
-    if not author or canonical(author,PROFILE)!=author: raise Stop('Video author not uniquely identified; no blocks executed')
-    return [v for v in dict.fromkeys(targets) if v!=author]+[author]
-
-def find_more(page):
-    named=page.get_by_role('button',name=re.compile(r'^(更多|更多操作|更多设置|…|⋯|\.\.\.)
-    def result(status, reason=None): return dict(status=status,**({'reason':reason} if reason else {}))
-    attempted=False
-    try:
-        page.goto(target,wait_until='domcontentloaded',timeout=30000); wait(page,delay); guard(page,target,PROFILE)
-        menu=one(page.locator('button, [role="button"]').filter(has_not_text=re.compile(r'\S')).and_(page.locator('[aria-label="更多"], [aria-label="更多操作"], [title="更多"], [title="更多操作"]')).or_(page.get_by_role('button',name=re.compile(r'^(更多|更多操作|更多设置|…|\.\.\.)$'))),'profile more menu')
-        menu.click(); wait(page,delay); guard(page,target,PROFILE)
-        if len(exact(page,{'解除拉黑','取消拉黑'}))==1: return result('already')
-        blocks=exact(page,{'拉黑'})
-        if len(blocks)!=1: raise Stop('Cannot identify unique block option')
-        attempted=True; blocks[0].click(); wait(page,delay); guard(page,target,PROFILE)
-        dialogs=[d for d in visible(page.locator('[role="dialog"],dialog')) if '拉黑' in d.inner_text()]
-        if dialogs:
-            if len(dialogs)!=1: raise Stop('Ambiguous confirmation dialog')
-            buttons=exact(dialogs[0],{'确认拉黑','确定拉黑','确认','确定','拉黑'})
-            if len(buttons)!=1: raise Stop('Cannot identify unique confirmation')
-            buttons[0].click(); wait(page,delay); guard(page,target,PROFILE)
-        def verified():
-            return len(exact(page,{'解除拉黑','取消拉黑'}))==1 or any(re.fullmatch(r'(已拉黑|拉黑成功)[！!。]?',e.inner_text().strip()) for e in visible(page.locator('[role="alert"],[role="status"]')))
-        if verified(): return result('blocked')
-        # A fresh reload verifies persisted state instead of trusting an optimistic UI.
-        page.reload(wait_until='domcontentloaded'); wait(page,delay); guard(page,target,PROFILE)
-        menu.click(); wait(page,delay); guard(page,target,PROFILE)
-        if verified(): return result('blocked')
-        return result('unknown','No positive block status observed')
-    except Stop as e: return result('halt',str(e))
-    except Exception as e: return result('unknown' if attempted else 'halt',str(e).splitlines()[0])
-
-def run_queue(page, targets, report, delay):
-    counts={}; halted=False
-    for i,target in enumerate(dict.fromkeys(targets),1):
-        if canonical(target,PROFILE)!=target: raise Stop('Invalid profile target')
-        r=block_one(page,target,delay); row={'event':'result','index':i,'url':target,**r}
-        report.write(json.dumps(row,ensure_ascii=False)+'\n'); report.flush(); os.fsync(report.fileno())
-        print(json.dumps(row,ensure_ascii=False),flush=True); counts[r['status']]=counts.get(r['status'],0)+1
-        if r['status'] in {'unknown','halt'}: halted=True; break
-    return counts,halted
-
-def main():
-    ap=argparse.ArgumentParser(description='Unsee: no-extension Douyin UI automation')
-    ap.add_argument('--profile',default=str(Path.home()/'.unsee'/'browser')); ap.add_argument('--browser',default=None,help='Path to Chromium executable (optional)'); ap.add_argument('--headless',action='store_true'); ap.add_argument('--delay-ms',type=int,default=1000)
-    sub=ap.add_subparsers(dest='command',required=True); sub.add_parser('login');
-    for name in ['scan','block']:
-        p=sub.add_parser(name); p.add_argument('video'); p.add_argument('--report',default=None); p.add_argument('--scan-timeout',type=int,default=1800)
-    a=ap.parse_args(); target=None
-    if a.command!='login':
-        target=canonical(a.video,VIDEO)
-        if not target: ap.error('Use a full https://www.douyin.com/video/<id> URL, not a short link')
-    if a.delay_ms<500: ap.error('delay-ms must be >=500')
-    if a.command=='login' and a.headless: ap.error('Login requires a visible browser')
-    profile=Path(a.profile).expanduser().resolve(); profile.mkdir(parents=True,exist_ok=True,mode=0o700)
-    executable=a.browser or shutil.which('chromium') or shutil.which('chromium-browser')
-    try:
-        with sync_playwright() as pw:
-            ctx=pw.chromium.launch_persistent_context(str(profile),headless=a.headless,executable_path=executable,locale='zh-CN')
-            try:
-                page=ctx.pages[0] if ctx.pages else ctx.new_page()
-                page.goto(target or ORIGIN,wait_until='domcontentloaded',timeout=30000)
-                if a.command=='login':
-                    input('Complete login in the browser, then press Enter here. Session remains local. '); return 0
-                urls,meta=scan(page,target,a.delay_ms,a.scan_timeout)
-                path=Path(a.report or f'unsee-{time.time_ns()}.jsonl'); path.parent.mkdir(parents=True,exist_ok=True)
-                with path.open('x',encoding='utf-8') as f:
-                    f.write(json.dumps({'event':'scan_complete','video':target,'targets':urls,**meta},ensure_ascii=False)+'\n'); f.flush(); os.fsync(f.fileno())
-                    if a.command=='scan': print(json.dumps({'event':'summary','found':len(urls),'report':str(path),**meta},ensure_ascii=False)); return 0
-                    p=ctx.new_page(); counts,halted=run_queue(p,urls,f,a.delay_ms)
-                    summary={'event':'summary','found':len(urls),'counts':counts,'unprocessed':len(urls)-sum(counts.values()),'halted':halted,'report':str(path),**meta}; f.write(json.dumps(summary,ensure_ascii=False)+'\n'); print(json.dumps(summary,ensure_ascii=False)); return 2 if halted else 0
-            finally: ctx.close()
-    except KeyboardInterrupt: print('Stopped by user; previous recorded results are retained.',file=sys.stderr); return 130
-    except Exception as e: print(f'Stopped: {e}',file=sys.stderr); return 2
-
-if __name__=='__main__': sys.exit(main())
-)).or_(page.locator('[aria-label="更多"], [aria-label="更多操作"], [title="更多"], [title="更多操作"]')).or_(page.locator(MORE))
-    # Unlabelled icon fallback only within the profile header: inline SVG with three aligned circles.
-    icon=page.locator(HEADER).locator('button, [role="button"]').filter(has=page.locator('svg:has(circle:nth-of-type(3)):not(:has(circle:nth-of-type(4)))'))
-    candidates=named.or_(icon)
-    return one(candidates,'profile more menu')
-
-def blocked_state(page):
-    if len(exact(page,{'解除拉黑','取消拉黑'}))==1:return True
-    status=page.locator('[role="alert"], [role="status"], [data-e2e="user-block-status"], [data-e2e="block-status"]')
-    if any(BLOCKED_TEXT.fullmatch(e.inner_text().strip()) for e in visible(status)):return True
-    # Plain text status in a recognized profile header; never inspect arbitrary biography/comment text.
-    plain=page.locator(HEADER).get_by_text(re.compile(r'^(你已经拉黑对方|你已拉黑对方)[！!。]?
-    def result(status, reason=None): return dict(status=status,**({'reason':reason} if reason else {}))
-    attempted=False
-    try:
-        page.goto(target,wait_until='domcontentloaded',timeout=30000); wait(page,delay); guard(page,target,PROFILE)
-        menu=one(page.locator('button, [role="button"]').filter(has_not_text=re.compile(r'\S')).and_(page.locator('[aria-label="更多"], [aria-label="更多操作"], [title="更多"], [title="更多操作"]')).or_(page.get_by_role('button',name=re.compile(r'^(更多|更多操作|更多设置|…|\.\.\.)$'))),'profile more menu')
-        menu.click(); wait(page,delay); guard(page,target,PROFILE)
-        if len(exact(page,{'解除拉黑','取消拉黑'}))==1: return result('already')
-        blocks=exact(page,{'拉黑'})
-        if len(blocks)!=1: raise Stop('Cannot identify unique block option')
-        attempted=True; blocks[0].click(); wait(page,delay); guard(page,target,PROFILE)
-        dialogs=[d for d in visible(page.locator('[role="dialog"],dialog')) if '拉黑' in d.inner_text()]
-        if dialogs:
-            if len(dialogs)!=1: raise Stop('Ambiguous confirmation dialog')
-            buttons=exact(dialogs[0],{'确认拉黑','确定拉黑','确认','确定','拉黑'})
-            if len(buttons)!=1: raise Stop('Cannot identify unique confirmation')
-            buttons[0].click(); wait(page,delay); guard(page,target,PROFILE)
-        def verified():
-            return len(exact(page,{'解除拉黑','取消拉黑'}))==1 or any(re.fullmatch(r'(已拉黑|拉黑成功)[！!。]?',e.inner_text().strip()) for e in visible(page.locator('[role="alert"],[role="status"]')))
-        if verified(): return result('blocked')
-        # A fresh reload verifies persisted state instead of trusting an optimistic UI.
-        page.reload(wait_until='domcontentloaded'); wait(page,delay); guard(page,target,PROFILE)
-        menu.click(); wait(page,delay); guard(page,target,PROFILE)
-        if verified(): return result('blocked')
-        return result('unknown','No positive block status observed')
-    except Stop as e: return result('halt',str(e))
-    except Exception as e: return result('unknown' if attempted else 'halt',str(e).splitlines()[0])
-
-def run_queue(page, targets, report, delay):
-    counts={}; halted=False
-    for i,target in enumerate(dict.fromkeys(targets),1):
-        if canonical(target,PROFILE)!=target: raise Stop('Invalid profile target')
-        r=block_one(page,target,delay); row={'event':'result','index':i,'url':target,**r}
-        report.write(json.dumps(row,ensure_ascii=False)+'\n'); report.flush(); os.fsync(report.fileno())
-        print(json.dumps(row,ensure_ascii=False),flush=True); counts[r['status']]=counts.get(r['status'],0)+1
-        if r['status'] in {'unknown','halt'}: halted=True; break
-    return counts,halted
-
-def main():
-    ap=argparse.ArgumentParser(description='Unsee: no-extension Douyin UI automation')
-    ap.add_argument('--profile',default=str(Path.home()/'.unsee'/'browser')); ap.add_argument('--browser',default=None,help='Path to Chromium executable (optional)'); ap.add_argument('--headless',action='store_true'); ap.add_argument('--delay-ms',type=int,default=1000)
-    sub=ap.add_subparsers(dest='command',required=True); sub.add_parser('login');
-    for name in ['scan','block']:
-        p=sub.add_parser(name); p.add_argument('video'); p.add_argument('--report',default=None); p.add_argument('--scan-timeout',type=int,default=1800)
-    a=ap.parse_args(); target=None
-    if a.command!='login':
-        target=canonical(a.video,VIDEO)
-        if not target: ap.error('Use a full https://www.douyin.com/video/<id> URL, not a short link')
-    if a.delay_ms<500: ap.error('delay-ms must be >=500')
-    if a.command=='login' and a.headless: ap.error('Login requires a visible browser')
-    profile=Path(a.profile).expanduser().resolve(); profile.mkdir(parents=True,exist_ok=True,mode=0o700)
-    executable=a.browser or shutil.which('chromium') or shutil.which('chromium-browser')
-    try:
-        with sync_playwright() as pw:
-            ctx=pw.chromium.launch_persistent_context(str(profile),headless=a.headless,executable_path=executable,locale='zh-CN')
-            try:
-                page=ctx.pages[0] if ctx.pages else ctx.new_page()
-                page.goto(target or ORIGIN,wait_until='domcontentloaded',timeout=30000)
-                if a.command=='login':
-                    input('Complete login in the browser, then press Enter here. Session remains local. '); return 0
-                urls,meta=scan(page,target,a.delay_ms,a.scan_timeout)
-                path=Path(a.report or f'unsee-{time.time_ns()}.jsonl'); path.parent.mkdir(parents=True,exist_ok=True)
-                with path.open('x',encoding='utf-8') as f:
-                    f.write(json.dumps({'event':'scan_complete','video':target,'targets':urls,**meta},ensure_ascii=False)+'\n'); f.flush(); os.fsync(f.fileno())
-                    if a.command=='scan': print(json.dumps({'event':'summary','found':len(urls),'report':str(path),**meta},ensure_ascii=False)); return 0
-                    p=ctx.new_page(); counts,halted=run_queue(p,urls,f,a.delay_ms)
-                    summary={'event':'summary','found':len(urls),'counts':counts,'unprocessed':len(urls)-sum(counts.values()),'halted':halted,'report':str(path),**meta}; f.write(json.dumps(summary,ensure_ascii=False)+'\n'); print(json.dumps(summary,ensure_ascii=False)); return 2 if halted else 0
-            finally: ctx.close()
-    except KeyboardInterrupt: print('Stopped by user; previous recorded results are retained.',file=sys.stderr); return 130
-    except Exception as e: print(f'Stopped: {e}',file=sys.stderr); return 2
-
-if __name__=='__main__': sys.exit(main())
-),exact=True)
-    return bool(visible(plain))
-
-def block_one(page,target,delay=1000):
-    def result(status, reason=None): return dict(status=status,**({'reason':reason} if reason else {}))
-    attempted=False
-    try:
-        page.goto(target,wait_until='domcontentloaded',timeout=30000); wait(page,delay); guard(page,target,PROFILE)
-        menu=one(page.locator('button, [role="button"]').filter(has_not_text=re.compile(r'\S')).and_(page.locator('[aria-label="更多"], [aria-label="更多操作"], [title="更多"], [title="更多操作"]')).or_(page.get_by_role('button',name=re.compile(r'^(更多|更多操作|更多设置|…|\.\.\.)$'))),'profile more menu')
-        menu.click(); wait(page,delay); guard(page,target,PROFILE)
-        if len(exact(page,{'解除拉黑','取消拉黑'}))==1: return result('already')
-        blocks=exact(page,{'拉黑'})
-        if len(blocks)!=1: raise Stop('Cannot identify unique block option')
-        attempted=True; blocks[0].click(); wait(page,delay); guard(page,target,PROFILE)
-        dialogs=[d for d in visible(page.locator('[role="dialog"],dialog')) if '拉黑' in d.inner_text()]
-        if dialogs:
-            if len(dialogs)!=1: raise Stop('Ambiguous confirmation dialog')
-            buttons=exact(dialogs[0],{'确认拉黑','确定拉黑','确认','确定','拉黑'})
-            if len(buttons)!=1: raise Stop('Cannot identify unique confirmation')
-            buttons[0].click(); wait(page,delay); guard(page,target,PROFILE)
-        def verified():
-            return len(exact(page,{'解除拉黑','取消拉黑'}))==1 or any(re.fullmatch(r'(已拉黑|拉黑成功)[！!。]?',e.inner_text().strip()) for e in visible(page.locator('[role="alert"],[role="status"]')))
-        if verified(): return result('blocked')
-        # A fresh reload verifies persisted state instead of trusting an optimistic UI.
-        page.reload(wait_until='domcontentloaded'); wait(page,delay); guard(page,target,PROFILE)
-        menu.click(); wait(page,delay); guard(page,target,PROFILE)
-        if verified(): return result('blocked')
-        return result('unknown','No positive block status observed')
-    except Stop as e: return result('halt',str(e))
-    except Exception as e: return result('unknown' if attempted else 'halt',str(e).splitlines()[0])
-
-def run_queue(page, targets, report, delay):
-    counts={}; halted=False
-    for i,target in enumerate(dict.fromkeys(targets),1):
-        if canonical(target,PROFILE)!=target: raise Stop('Invalid profile target')
-        r=block_one(page,target,delay); row={'event':'result','index':i,'url':target,**r}
-        report.write(json.dumps(row,ensure_ascii=False)+'\n'); report.flush(); os.fsync(report.fileno())
-        print(json.dumps(row,ensure_ascii=False),flush=True); counts[r['status']]=counts.get(r['status'],0)+1
-        if r['status'] in {'unknown','halt'}: halted=True; break
-    return counts,halted
-
-def main():
-    ap=argparse.ArgumentParser(description='Unsee: no-extension Douyin UI automation')
-    ap.add_argument('--profile',default=str(Path.home()/'.unsee'/'browser')); ap.add_argument('--browser',default=None,help='Path to Chromium executable (optional)'); ap.add_argument('--headless',action='store_true'); ap.add_argument('--delay-ms',type=int,default=1000)
-    sub=ap.add_subparsers(dest='command',required=True); sub.add_parser('login');
-    for name in ['scan','block']:
-        p=sub.add_parser(name); p.add_argument('video'); p.add_argument('--report',default=None); p.add_argument('--scan-timeout',type=int,default=1800)
-    a=ap.parse_args(); target=None
-    if a.command!='login':
-        target=canonical(a.video,VIDEO)
-        if not target: ap.error('Use a full https://www.douyin.com/video/<id> URL, not a short link')
-    if a.delay_ms<500: ap.error('delay-ms must be >=500')
-    if a.command=='login' and a.headless: ap.error('Login requires a visible browser')
-    profile=Path(a.profile).expanduser().resolve(); profile.mkdir(parents=True,exist_ok=True,mode=0o700)
-    executable=a.browser or shutil.which('chromium') or shutil.which('chromium-browser')
-    try:
-        with sync_playwright() as pw:
-            ctx=pw.chromium.launch_persistent_context(str(profile),headless=a.headless,executable_path=executable,locale='zh-CN')
-            try:
-                page=ctx.pages[0] if ctx.pages else ctx.new_page()
-                page.goto(target or ORIGIN,wait_until='domcontentloaded',timeout=30000)
-                if a.command=='login':
-                    input('Complete login in the browser, then press Enter here. Session remains local. '); return 0
-                urls,meta=scan(page,target,a.delay_ms,a.scan_timeout)
                 path=Path(a.report or f'unsee-{time.time_ns()}.jsonl'); path.parent.mkdir(parents=True,exist_ok=True)
                 with path.open('x',encoding='utf-8') as f:
                     f.write(json.dumps({'event':'scan_complete','video':target,'targets':urls,**meta},ensure_ascii=False)+'\n'); f.flush(); os.fsync(f.fileno())
