@@ -1,0 +1,15 @@
+test_already (test_unsee.BrowserTests.test_already) ... ok
+test_ambiguous_menu (test_unsee.BrowserTests.test_ambiguous_menu) ... ok
+test_platform_rejection (test_unsee.BrowserTests.test_platform_rejection) ... ok
+test_queue_stops_and_records (test_unsee.BrowserTests.test_queue_stops_and_records) ... ok
+test_scan_nested_dedupe_and_mentions (test_unsee.BrowserTests.test_scan_nested_dedupe_and_mentions) ... ok
+test_success (test_unsee.BrowserTests.test_success) ... ok
+test_two_comment_lists (test_unsee.BrowserTests.test_two_comment_lists) ... ok
+test_unknown (test_unsee.BrowserTests.test_unknown) ... ok
+test_no_5000_cap (test_unsee.CoreTests.test_no_5000_cap) ... ok
+test_target_validation (test_unsee.CoreTests.test_target_validation) ... ok
+
+----------------------------------------------------------------------
+Ran 10 tests in 6.028s
+
+OK
