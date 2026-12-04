@@ -7,6 +7,7 @@ from playwright.sync_api import sync_playwright, TimeoutError as PWTimeout
 ORIGIN = 'https://www.douyin.com'
 ITEM = '[data-e2e="comment-item"], .comment-item'
 ROOT = '[data-e2e="comment-list"], .comment-mainContent'
+SITE_BLOCK_PANEL = '.modal-pannel'
 CONTROLS = 'button, [role="button"], [role="menuitem"], li'
 RISK = re.compile('验证码|安全验证|操作频繁|操作受限|黑名单已满|达到上限|请先登录|登录后操作')
 PROFILE = re.compile(r'/user/[A-Za-z0-9_-]+/?$')
@@ -34,7 +35,7 @@ def exact(scope, labels):
 
 def guard(page, target, pattern):
     if canonical(page.url, pattern) != target: raise Stop('Page target changed; login or navigation required')
-    for el in visible(page.locator('[role="alert"], [role="dialog"], dialog, [role="status"]')):
+    for el in visible(page.locator('[role="alert"], [role="dialog"], dialog, [role="status"], '+SITE_BLOCK_PANEL)):
         if RISK.search(el.inner_text()): raise Stop('Platform refused action or requested verification')
 
 def wait(page, ms): page.wait_for_timeout(ms)
@@ -164,6 +165,23 @@ def blocked_state(page):
             return True
     return False
 
+def find_block_confirmation(page):
+    # The real profile uses a roleless panel. Require the block-specific
+    # explanation and both exact buttons in the same visible panel.
+    panels = page.locator('[role="dialog"], dialog').or_(
+        page.locator(SITE_BLOCK_PANEL).filter(has_text=re.compile(r'拉黑后[，,]')))
+    dialogs = [d for d in visible(panels) if '拉黑' in d.inner_text()]
+    if not dialogs: return None
+    if len(dialogs) != 1: raise Stop('Ambiguous confirmation dialog')
+    d = dialogs[0]
+    buttons = exact(d, {'确认拉黑', '确定拉黑', '确认', '确定', '拉黑'})
+    if len(buttons) != 1: raise Stop('Cannot identify unique confirmation')
+    if not d.evaluate("""e => e.matches('[role="dialog"], dialog')"""):
+        if buttons[0].inner_text().strip() != '确认拉黑' or len(exact(d, {'取消'})) != 1:
+            raise Stop('Cannot verify the roleless block confirmation')
+    return buttons[0]
+
+
 def block_one(page,target,delay=1000):
     def result(status, reason=None): return dict(status=status,**({'reason':reason} if reason else {}))
     attempted=False
@@ -176,12 +194,9 @@ def block_one(page,target,delay=1000):
         blocks=exact(page,{'拉黑'})
         if len(blocks)!=1: raise Stop('Cannot identify unique block option')
         attempted=True; blocks[0].click(); wait(page,delay); guard(page,target,PROFILE)
-        dialogs=[d for d in visible(page.locator('[role="dialog"],dialog')) if '拉黑' in d.inner_text()]
-        if dialogs:
-            if len(dialogs)!=1: raise Stop('Ambiguous confirmation dialog')
-            buttons=exact(dialogs[0],{'确认拉黑','确定拉黑','确认','确定','拉黑'})
-            if len(buttons)!=1: raise Stop('Cannot identify unique confirmation')
-            buttons[0].click(); wait(page,delay); guard(page,target,PROFILE)
+        confirm=find_block_confirmation(page)
+        if confirm is not None:
+            confirm.click(); wait(page,delay); guard(page,target,PROFILE)
         if blocked_state(page): return result('blocked')
         # Reload and check persisted state; a blocked profile may no longer have a menu.
         page.reload(wait_until='domcontentloaded'); wait(page,delay); guard(page,target,PROFILE)
