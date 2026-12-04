@@ -1,7 +1,7 @@
 name: Unsee fixture tests
 on:
   push:
-    branches: [fix/live-block-confirmation, fix/round2-acceptance]
+    branches: [fix/live-block-confirmation, fix/round2-acceptance, fix/round3-reply-pagination]
 permissions:
   contents: read
 jobs:
