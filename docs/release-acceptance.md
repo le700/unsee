@@ -55,3 +55,19 @@ python unsee.py scan "$POST_URL" --exclude-author --protect-profile "$AUTHOR_PRO
 ### 第二轮本地回归证据
 
 Python 3.13.5 / Playwright 1.57.0 / Chromium 144.0.7559.96（Debian）。41 项（30 浏览器 + 11 纯逻辑）通过，16.828 秒。最初一轮发现空操作区域会触发错误回退，已修复后重跑。见 ROUND2-TEST-RESULTS.txt。原分支 CI 35 项通过；本分支 CI 状态须独立确认。
+
+## 第三轮验收（fix/round3-reply-pagination）
+
+基于第二轮 ad6b643d83432352b89ace8654fb65559888ba1f。针对真实图文楼中楼的原生 button「展开更多」，仅在唯一评论列表内、最近评论行所属的 .replyContainer 内识别；不点击同文案正文、推荐区域及「收起」。点击后等待新回复节点及加载状态稳定，同一账号的新回复也算进展；不凭用户数变化判定。没有可观察进展时停止，不反复点击。滚动以重叠窗口逐步前进，保留已观察到的账号并集。
+
+- `scan_status=observed_end` 只是观察到稳定结束，不证明服务器全部评论已加载。
+- `scan_status=incomplete`、`scan_stop_reason` 表示本次未达到执行门槛；例如 `reply_no_progress`、`loading_unsettled`、`scan_timeout`、`virtualized_coverage_unverified`、`unresolved_comment_rows`。发现虚拟列表或节点移除时保留观察统计，但不能保证覆盖。
+- 不完整扫描写入 `scan_incomplete`，记录 `observed_unique`、`observed_eligible`、`protected_skipped`、`reply_clicks` 等；执行目标为空，CLI 退出码 2，不启动拉黑队列，即使指定 --only-profile。
+- 原作者排序、--exclude-author、--protect-profile、--only-profile、执行前队列拦截均保留。
+- 第三轮本地完整回归：Python 3.13.5 / Playwright 1.57.0 / Chromium 144.0.7559.96，51 项（38 浏览器 + 13 纯逻辑）通过，31.295 秒。新增 10 项，见 ROUND3-TEST-RESULTS.txt。GitHub Actions 与真实平台验收独立核实。
+
+### 运行环境可行路径
+
+在用户控制、允许启动图形 Chromium 且网络可访问抖音的独立本地电脑中，使用仓库既有 CLI 和 Playwright 自带浏览器；由用户在该浏览器会话中完成抖音原生登录，登录目录仅在本地保留。无需安装插件、无需外部 CDP、无需从 babe 导出或复制登录态，不使用受限的 Agent Chrome。也可以在具有同等条件、明确授权的独立执行环境中运行。测试阶段只执行离线回归和只读扫描。
+
+尚缺可运行图形浏览器、可以实际访问抖音并由用户完成登录的环境；此外，若希望 babe 自动调用，还缺它到该运行环境的受支持命令调用或工具接口。当前未交付外部服务，也未验证任何 Agent 具有此接口。不得把 GitHub Actions 当作持有真实用户会话的运行服务，不上传账号凭证，不绕过浏览器或平台限制。云浏览器原生只读核对仍不等于 CLI 实机执行。
