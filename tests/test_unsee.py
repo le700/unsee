@@ -106,6 +106,24 @@ class BrowserTests(unittest.TestCase):
         self.page.goto(n)
         with redirect_stdout(io.StringIO()): urls,meta=scan(self.page,n,20,10)
         self.assertEqual(order_targets(urls,meta['author']),[C,B,A])
+    def test_menu_outside_header(self):
+        dots='M2 8 a2 2 0 1 0 4 0 a2 2 0 1 0 -4 0 Z M10 8 a2 2 0 1 0 4 0 a2 2 0 1 0 -4 0 Z M18 8 a2 2 0 1 0 4 0 a2 2 0 1 0 -4 0 Z'
+        icon=f'<svg width="24" height="20"><path d="{dots}"/></svg>'
+        self.pages[A]='<div data-e2e="user-info">Alice</div><section>'+profile_html().replace('aria-label="更多"','').replace('>...</button>','>'+icon+'</button>',1)+'</section>'
+        self.assertEqual(block_one(self.page,A,50)['status'],'blocked')
+    def test_menu_unrelated_region_excluded(self):
+        icon='<svg width="20" height="20"><circle cx="4" cy="10" r="1"/><circle cx="10" cy="10" r="1"/><circle cx="16" cy="10" r="1"/></svg>'
+        self.pages[A]=f'<nav><button>{icon}</button></nav><div data-e2e="video-item"><button>{icon}</button></div>'
+        self.page.goto(A)
+        with self.assertRaises(Stop):find_more(self.page)
+    def test_user_info_author(self):
+        n=ORIGIN+'/note/456';self.pages[n]='<div data-e2e="user-info"><a href="/user/alice">A</a></div>'+HTML
+        self.page.goto(n)
+        with redirect_stdout(io.StringIO()): urls,meta=scan(self.page,n,20,10)
+        self.assertEqual(meta['author'],A);self.assertEqual(order_targets(urls,A,True),[C,B])
+    def test_user_info_conflict(self):
+        self.pages[V]='<div data-e2e="user-info"><a href="/user/alice">A</a><a href="/user/bob">B</a></div>'+HTML
+        self.page.goto(V);self.assertIsNone(find_author(self.page))
     def test_two_comment_lists(self):
         self.pages[V]=HTML+HTML;self.page.goto(V)
         with self.assertRaises(Stop): root_for(self.page)
@@ -121,6 +139,11 @@ class CoreTests(unittest.TestCase):
     def test_author_order_without_browser(self):
         self.assertEqual(order_targets([A,B,A,C],A),[B,C,A])
         with self.assertRaises(Stop):order_targets([A,B],None)
+    def test_exclude_author(self):
+        self.assertEqual(order_targets([A,B,A,C],A,True),[B,C])
+        self.assertEqual(order_targets([B,C],A,True),[B,C])
+        self.assertEqual(order_targets([A],A,True),[])
+        with self.assertRaises(Stop):order_targets([A,B],None,True)
     def test_no_5000_cap(self):
         with tempfile.TemporaryFile(mode='w+',encoding='utf-8') as f,patch('unsee.block_one',return_value={'status':'blocked'}),redirect_stdout(io.StringIO()):
             counts,halted=run_queue(None,[ORIGIN+f'/user/u{i}' for i in range(5002)],f,0)
