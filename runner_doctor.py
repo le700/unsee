@@ -21,13 +21,10 @@ def managed_browser_file(package, system, machine, env, home, cwd):
     if system == 'Windows' and (x64 or arm64):
         # Playwright 1.57 maps Windows to the win-x64 registry layout.
         relative = Path('chrome-win64/chrome.exe')
-        cache = Path(env.get('LOCALAPPDATA') or home / 'AppData' / 'Local')
     elif system == 'Linux' and (x64 or arm64):
         relative = Path('chrome-linux64/chrome' if x64 else 'chrome-linux/chrome')
-        cache = Path(env.get('XDG_CACHE_HOME') or home / '.cache')
     elif system == 'Darwin' and (x64 or arm64):
         relative = Path('chrome-mac-x64' if x64 else 'chrome-mac-arm64') / 'Google Chrome for Testing.app/Contents/MacOS/Google Chrome for Testing'
-        cache = home / 'Library' / 'Caches'
     else:
         return None
     manifest = json.loads((package / 'browsers.json').read_text(encoding='utf-8'))
@@ -42,7 +39,22 @@ def managed_browser_file(package, system, machine, env, home, cwd):
     # absence when a nonstandard override might change the location.
     if not override and any(env.get(k) for k in ('npm_config_playwright_browsers_path', 'npm_package_config_playwright_browsers_path')):
         return None
-    base = package / '.local-browsers' if override == '0' else Path(override) if override else cache / 'ms-playwright'
+    if override == '0':
+        base = package / '.local-browsers'
+    elif override:
+        base = Path(override)
+    else:
+        cache_override = env.get('LOCALAPPDATA') if system == 'Windows' else env.get('XDG_CACHE_HOME') if system == 'Linux' else None
+        if cache_override:
+            cache = Path(cache_override)
+        else:
+            if home is None:
+                try:
+                    home = Path.home()
+                except (RuntimeError, OSError):
+                    return None
+            cache = home / {'Windows': 'AppData/Local', 'Linux': '.cache', 'Darwin': 'Library/Caches'}[system]
+        base = cache / 'ms-playwright'
     if not base.is_absolute():
         base = Path(env.get('INIT_CWD') or cwd) / base
     return base / ('chromium-' + revision) / relative
@@ -67,7 +79,7 @@ def probe(system_browser, *, backend_importable, protocol_version):
         source = 'unpinned_version_layout_not_checked'
     elif package is not None:
         try:
-            executable = managed_browser_file(package, platform.system(), platform.machine(), os.environ, Path.home(), Path.cwd())
+            executable = managed_browser_file(package, platform.system(), platform.machine(), os.environ, None, Path.cwd())
             if executable is not None:
                 installed = executable.is_file()
                 source = 'managed_cache' if installed else 'managed_cache_not_found'
