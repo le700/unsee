@@ -57,6 +57,32 @@ class BrowserTests(unittest.TestCase):
         self.assertTrue(halted);self.assertEqual(counts,{'blocked':1,'already':1,'halt':1});self.assertEqual(len(rows),3)
     def test_ambiguous_menu(self):
         self.pages[A]=profile_html()+'<button aria-label="更多">...</button>'; self.assertEqual(block_one(self.page,A,50)['status'],'halt')
+    def test_unlabelled_more_icon(self):
+        self.pages[A]=profile_html().replace('aria-label="更多"','').replace('>...</button>', '><svg width="20" height="20"><circle cx="4" cy="10" r="1"/><circle cx="10" cy="10" r="1"/><circle cx="16" cy="10" r="1"/></svg></button>',1)
+        self.pages[A]='<div data-e2e="profile-header">'+self.pages[A]+'</div>'
+        self.assertEqual(block_one(self.page,A,50)['status'],'blocked')
+    def test_plain_blocked_status(self):
+        self.pages[A]=profile_html().replace('role="status"','').replace('拉黑成功','你已经拉黑对方')
+        self.pages[A]='<div data-e2e="profile-header">'+self.pages[A]+'</div>'
+        self.assertEqual(block_one(self.page,A,50)['status'],'blocked')
+    def test_already_without_menu(self):
+        self.pages[A]='<div data-e2e="profile-header"><span>你已经拉黑对方</span></div>'
+        self.assertEqual(block_one(self.page,A,50)['status'],'already')
+    def test_author_detected_and_last(self):
+        self.pages[V]='<div data-e2e="video-author"><a href="/user/alice">Alice</a></div>'+HTML
+        self.page.goto(V)
+        with redirect_stdout(io.StringIO()): urls,meta=scan(self.page,V,20,10)
+        self.assertEqual(meta['author'],A);self.assertEqual(order_targets(urls,meta['author']),[C,B,A])
+        with tempfile.TemporaryFile(mode='w+',encoding='utf-8') as f,patch('unsee.block_one',return_value={'status':'blocked'}) as mocked,redirect_stdout(io.StringIO()):
+            run_queue(None,order_targets(urls,meta['author']),f,0)
+        self.assertEqual([call.args[1] for call in mocked.call_args_list],[C,B,A])
+    def test_author_missing_or_ambiguous(self):
+        self.page.goto(V); self.assertIsNone(find_author(self.page))
+        with self.assertRaises(Stop):order_targets([A,B],None)
+        self.pages[V]='<div data-e2e="video-author"><a href="/user/alice">A</a><a href="/user/bob">B</a></div>'+HTML
+        self.page.goto(V);self.assertIsNone(find_author(self.page))
+    def test_author_not_in_comments(self):
+        self.assertEqual(order_targets([B,C,B],A),[B,C,A])
     def test_two_comment_lists(self):
         self.pages[V]=HTML+HTML;self.page.goto(V)
         with self.assertRaises(Stop): root_for(self.page)
