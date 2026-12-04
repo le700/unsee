@@ -1,26 +1,36 @@
 """Local-only, read-only Unsee Runner. One fixed JSON request per stdio process."""
 import argparse
 import contextlib
-import importlib.metadata
 import io
 import json
 import os
-import platform
 import re
 import shutil
 import sys
 import uuid
 from pathlib import Path
 
-import unsee as u
+# Importing the scan backend does not start Playwright. Keep doctor usable even
+# when the backend dependency is absent or cannot be imported.
+try:
+    import unsee as u
+except ImportError:
+    u = None
+
+from runner_doctor import probe
+
+class _UnavailableGuard(Exception):
+    pass
+
+GuardStop = u.Stop if u is not None else _UnavailableGuard
 
 VERSION = '0.1'
 MAX_REQUEST = 16384
 REPORT_ID = re.compile(r'[0-9a-f]{32}')
 OPS = {'doctor', 'fixture-scan', 'scan', 'report'}
-FIXTURE_POST = u.ORIGIN + '/note/456'
-FIXTURE_AUTHOR = u.ORIGIN + '/user/fixture-author'
-FIXTURE_PROTECTED = u.ORIGIN + '/user/fixture-protected'
+FIXTURE_POST = 'https://www.douyin.com/note/456'
+FIXTURE_AUTHOR = 'https://www.douyin.com/user/fixture-author'
+FIXTURE_PROTECTED = 'https://www.douyin.com/user/fixture-protected'
 FIXTURE_HTML = '''<div data-e2e="user-info"><a href="/user/fixture-author">Author</a></div>
 <button data-e2e="feed-comment-icon" onclick="document.getElementById('list').hidden=false">评论</button>
 <div data-e2e="comment-list" id="list" hidden>
@@ -67,6 +77,7 @@ def validate(request):
         if set(args) != {'id'} or not isinstance(args['id'], str) or not REPORT_ID.fullmatch(args['id']):
             raise RequestError('invalid_report_id')
         return op, {'id': args['id']}
+    if u is None: raise RequestError('playwright_dependency_unavailable')
     if not {'url', 'expected_author'} <= set(args) or set(args) - {'url', 'expected_author', 'protect_profiles', 'timeout_s'}:
         raise RequestError('invalid_scan_arguments')
     profiles = args.get('protect_profiles', [])
@@ -78,12 +89,7 @@ def validate(request):
 
 
 def doctor():
-    with u.sync_playwright() as pw:
-        available = bool(browser_path()) or Path(pw.chromium.executable_path).is_file()
-    return {'platform': platform.system(), 'python': platform.python_version(),
-            'playwright': importlib.metadata.version('playwright'), 'browser_installed': available,
-            'browser_launch_tested': False, 'login_verified': False, 'remote_control': False,
-            'protocol_version': VERSION}
+    return probe(browser_path(), backend_importable=u is not None, protocol_version=VERSION)
 
 
 def collect_fixture():
@@ -164,6 +170,7 @@ def dispatch(request):
         if op == 'doctor': result = doctor()
         elif op == 'report': result = load_report(args['id'])
         else:
+            if u is None: raise RequestError('playwright_dependency_unavailable')
             # Discard scanner progress; stdout is a single protocol response.
             with contextlib.redirect_stdout(io.StringIO()):
                 if op == 'fixture-scan':
@@ -176,7 +183,7 @@ def dispatch(request):
         return {'ok': True, 'result': result}
     except RequestError as exc:
         return {'ok': False, 'error': str(exc)}
-    except u.Stop:
+    except GuardStop:
         return {'ok': False, 'error': 'platform_or_page_guard_stopped'}
     except Exception:
         # Never echo exceptions containing local paths, URLs or browser internals.
