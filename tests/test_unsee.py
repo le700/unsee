@@ -1,7 +1,7 @@
 import io, json, os, shutil, tempfile, unittest
 from contextlib import redirect_stdout
 from pathlib import Path
-from unittest.mock import patch
+from unittest.mock import MagicMock, patch
 from playwright.sync_api import sync_playwright
 from unsee import *
 import unsee
@@ -46,6 +46,21 @@ class BrowserTests(unittest.TestCase):
         self.page.goto(V)
         with redirect_stdout(io.StringIO()): urls,meta=scan(self.page,V,20,10)
         self.assertEqual(set(urls),{A,B,C});self.assertEqual(meta['max_visible_unresolved_rows'],1)
+    def test_real_shape_roleless_confirmation(self):
+        self.pages[A] = (profile_html()
+            .replace('role="dialog" id="confirm"', 'class="modal-pannel" id="confirm"')
+            .replace('是否拉黑？', '<div>拉黑后，对方将无法搜索到你，也不能给你发私信</div><button>取消</button>')
+            .replace('>确定</button>', '>确认拉黑</button>'))
+        self.assertEqual(block_one(self.page, A, 50)['status'], 'blocked')
+
+    def test_roleless_confirmation_missing_cancel_stops(self):
+        self.pages[A] = (profile_html()
+            .replace('role="dialog" id="confirm"', 'class="modal-pannel" id="confirm"')
+            .replace('是否拉黑？', '拉黑后，对方将无法搜索到你')
+            .replace('>确定</button>', '>确认拉黑</button>'))
+        self.assertEqual(block_one(self.page, A, 50)['status'], 'halt')
+        self.assertFalse(blocked_state(self.page))
+
     def test_success(self): self.assertEqual(block_one(self.page,A,50)['status'],'blocked')
     def test_already(self): self.assertEqual(block_one(self.page,B,50)['status'],'already')
     def test_platform_rejection(self): self.assertEqual(block_one(self.page,C,50)['status'],'halt')
@@ -129,6 +144,20 @@ class BrowserTests(unittest.TestCase):
         with self.assertRaises(Stop): root_for(self.page)
 
 class CoreTests(unittest.TestCase):
+    def test_roleless_confirmation_guard(self):
+        page, panel, confirm, cancel = (MagicMock() for _ in range(4))
+        panel.inner_text.return_value = '拉黑后，对方将无法搜索到你 取消 确认拉黑'
+        panel.evaluate.return_value = False
+        confirm.inner_text.return_value = '确认拉黑'
+        with patch('unsee.visible', return_value=[panel]), patch('unsee.exact', side_effect=[[confirm], [cancel]]):
+            self.assertIs(find_block_confirmation(page), confirm)
+        with patch('unsee.visible', return_value=[panel]), patch('unsee.exact', side_effect=[[confirm], []]):
+            with self.assertRaisesRegex(Stop, 'Cannot verify'):
+                find_block_confirmation(page)
+        with patch('unsee.visible', return_value=[panel, panel]):
+            with self.assertRaisesRegex(Stop, 'Ambiguous'):
+                find_block_confirmation(page)
+
     def test_target_validation(self):
         self.assertEqual(canonical(A+'?x=1',PROFILE),A)
         for x in ['https://evil.test/user/alice','https://www.douyin.com.evil.test/user/a',ORIGIN+'/user/self',ORIGIN+'/video/123',ORIGIN+'/user/a/extra']:
