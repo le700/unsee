@@ -15,3 +15,43 @@
 - **回归**：纯逻辑和无登录 Chromium DOM 测试全部跑通才算通过，不能用他处旧版本记录替代。
 - **真机**：在明确允许的 Playwright 环境中，对授权的单条图文完成只读扫描、确认作者及保护名单未入队，再在明确授权的测试范围内完成一次 CLI 端到端；原生浏览器样本不代替。
 - **交付**：可复现安装，失败可读，支持预览、确认和记录，不承诺全量或平台上限。未同时通过回归和独立实测时标记为预览版。
+
+## 第二轮验收（独立分支 fix/round2-acceptance）
+
+保留原保护名单和作者排除机制。新增 --only-profile URL：只能选择本次扫描实际观察到、且不在作者及保护名单中的单个账号；必须同时指定 --exclude-author。队列在第一个操作前检查全部目标合法性。已知 #user_detail_element 存在但隐藏或歧义时停止，不回退到其他区域。缺少说明的拉黑面板以及多个候选面板不会确认。
+
+### A. 无登录回归
+
+在支持 Chromium 的环境安装 requirements.txt 中的依赖，再执行：
+
+```sh
+python -m unittest discover -s tests -v
+```
+
+若 Agent 已证实禁止独立 Chrome，则不重试；可读取 CI 证据或只跑：
+
+```sh
+python -m unittest discover -s tests -k CoreTests -v
+```
+
+新增测试使用虚构账号、离线浏览器上下文、网络请求拦截和合成页面。不得把模拟结果称为真实平台成功。
+
+### B. 只读验收
+
+仅在有受支持的独立浏览器执行环境中运行 CLI。指定完整作品 URL，并在已登录的原生浏览器中只读核对作者的真实主页链接，设置 AUTHOR_PROFILE 为该链接。不得复制登录态或绕过平台验证。
+
+```sh
+python unsee.py scan "$POST_URL" --exclude-author --protect-profile "$AUTHOR_PROFILE" --report scan.jsonl
+```
+
+读取 scan_complete：author 必须与实际作者身份一致，targets 不得包含作者及任何保护对象；observed_unique、protected_skipped、max_visible_unresolved_rows、coverage 均需记录。报告含账号链接，仅保留在本人控制的环境。扫描只读不等于完整覆盖。
+
+### C. 最小单账号验收
+
+仅由真人测试负责人在本人授权的可执行环境操作，并使用明确授权的测试账号。先用 --only-profile 与同样的保护参数重新扫描，确认报告只包含该目标。之后才可以针对这一明确授权账号，用相同保护参数执行单账号验收；若目标已不存在、是作者、受保护、状态不明确或平台拒绝，立即停止。不得扩大范围或换用其他账号。
+
+验收记录须包含精确 SHA、运行方式、平台原生操作与 CLI 操作的区别、观察数量、排除结果、确认前后状态和错误。云浏览器无受支持 CDP 地址时，CLI 端到端仍为阻塞，原生浏览器只读核验不替代。未经明确授权不执行真实拉黑。
+
+### 第二轮本地回归证据
+
+Python 3.13.5 / Playwright 1.57.0 / Chromium 144.0.7559.96（Debian）。41 项（30 浏览器 + 11 纯逻辑）通过，16.828 秒。最初一轮发现空操作区域会触发错误回退，已修复后重跑。见 ROUND2-TEST-RESULTS.txt。原分支 CI 35 项通过；本分支 CI 状态须独立确认。
