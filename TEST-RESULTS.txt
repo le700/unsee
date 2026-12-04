@@ -7,6 +7,8 @@ test_author_not_in_comments (test_unsee.BrowserTests.test_author_not_in_comments
 test_full_status_already (test_unsee.BrowserTests.test_full_status_already) ... ok
 test_full_status_in_bio_ignored (test_unsee.BrowserTests.test_full_status_in_bio_ignored) ... ok
 test_full_status_in_body (test_unsee.BrowserTests.test_full_status_in_body) ... ok
+test_menu_outside_header (test_unsee.BrowserTests.test_menu_outside_header) ... ok
+test_menu_unrelated_region_excluded (test_unsee.BrowserTests.test_menu_unrelated_region_excluded) ... ok
 test_note_scan_and_author (test_unsee.BrowserTests.test_note_scan_and_author) ... ok
 test_plain_blocked_status (test_unsee.BrowserTests.test_plain_blocked_status) ... ok
 test_platform_rejection (test_unsee.BrowserTests.test_platform_rejection) ... ok
@@ -18,12 +20,15 @@ test_success (test_unsee.BrowserTests.test_success) ... ok
 test_two_comment_lists (test_unsee.BrowserTests.test_two_comment_lists) ... ok
 test_unknown (test_unsee.BrowserTests.test_unknown) ... ok
 test_unlabelled_more_icon (test_unsee.BrowserTests.test_unlabelled_more_icon) ... ok
+test_user_info_author (test_unsee.BrowserTests.test_user_info_author) ... ok
+test_user_info_conflict (test_unsee.BrowserTests.test_user_info_conflict) ... ok
 test_author_order_without_browser (test_unsee.CoreTests.test_author_order_without_browser) ... ok
+test_exclude_author (test_unsee.CoreTests.test_exclude_author) ... ok
 test_no_5000_cap (test_unsee.CoreTests.test_no_5000_cap) ... ok
 test_note_url (test_unsee.CoreTests.test_note_url) ... ok
 test_target_validation (test_unsee.CoreTests.test_target_validation) ... ok
 
 ----------------------------------------------------------------------
-Ran 24 tests in 9.640s
+Ran 29 tests in 12.667s
 
 OK
