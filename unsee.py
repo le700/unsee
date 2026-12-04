@@ -91,7 +91,7 @@ def scan(page, target, delay=1000, scan_timeout=1800):
     author=find_author(page)
     return list(seen), {'max_visible_unresolved_rows':unresolved,'coverage':'observed only; not guaranteed complete','author':author}
 
-AUTHOR = '[data-e2e="video-author"], [data-e2e="video-author-name"], [data-e2e="feed-video-author"], [data-e2e="video-detail-author"], [data-e2e="video-info-author"], [data-e2e="note-author"], [data-e2e="note-author-name"]'
+AUTHOR = '[data-e2e="video-author"], [data-e2e="video-author-name"], [data-e2e="feed-video-author"], [data-e2e="video-detail-author"], [data-e2e="video-info-author"], [data-e2e="note-author"], [data-e2e="note-author-name"], [data-e2e="user-info"], .user-info'
 HEADER = '[data-e2e="user-header"], [data-e2e="user-info"], [data-e2e="profile-header"], [data-e2e="user-profile-header"], .user-header, .profile-header'
 MORE = '[data-e2e="user-more"], [data-e2e="profile-more"], [data-e2e="user-more-button"], [data-e2e="user-action-more"]'
 BLOCKED_TEXT = re.compile(r'^(已拉黑|拉黑成功|你(?:已经|已)拉黑对方(?:[，,]\s*无法查看其作品)?)[！!。]?$')
@@ -105,9 +105,9 @@ def find_author(page):
     ids={v for url in urls if (v:=canonical(url,PROFILE))}
     return next(iter(ids)) if len(ids)==1 else None
 
-def order_targets(targets,author):
+def order_targets(targets,author,exclude_author=False):
     if not author or canonical(author,PROFILE)!=author: raise Stop('Video author not uniquely identified; no blocks executed')
-    return [v for v in dict.fromkeys(targets) if v!=author]+[author]
+    return [v for v in dict.fromkeys(targets) if v!=author]+([] if exclude_author else [author])
 
 # Recognize three disconnected, similarly sized, aligned filled dots in a single SVG path.
 # Sample the actual geometry, not the arbitrary path command syntax.
@@ -144,11 +144,11 @@ def find_more(page):
     named=page.get_by_role('button',name=re.compile(r'^(更多|更多操作|更多设置|…|⋯|\.\.\.)$')).or_(page.locator('[aria-label="更多"], [aria-label="更多操作"], [title="更多"], [title="更多操作"]')).or_(page.locator(MORE))
     candidates=visible(named)
     if candidates:return one(named,'profile more menu')
-    scope=page.locator(HEADER)
-    if not visible(scope):scope=page.locator('main, [role="main"]')
+    # Search the whole profile, not only a recognized header. Reject unrelated regions.
+    scope=page.locator("body")
     icons=[]
     for button in visible(scope.locator('button, [role="button"]').filter(has=page.locator('svg'))):
-        if button.evaluate("e => !!e.closest('a, [data-e2e=comment-list], [data-e2e=comment-item], [data-e2e=video-item], [data-e2e=note-item]')"):continue
+        if button.evaluate("e => !!e.closest('a, nav, aside, footer, [role=navigation], [role=dialog], [data-e2e=comment-list], [data-e2e=comment-item], [data-e2e=video-item], [data-e2e=note-item], .comment-item, .comment-mainContent')"):continue
         if button.locator('svg:has(circle:nth-of-type(3)):not(:has(circle:nth-of-type(4)))').count() or button.evaluate(DOT_PATH):icons.append(button)
     if len(icons)!=1:raise Stop(f'profile more icon: expected one, found {len(icons)}')
     return icons[0]
@@ -207,7 +207,7 @@ def main():
     ap.add_argument('--profile',default=str(Path.home()/'.unsee'/'browser')); ap.add_argument('--browser',default=None,help='Path to Chromium executable (optional)'); ap.add_argument('--headless',action='store_true'); ap.add_argument('--delay-ms',type=int,default=1000)
     sub=ap.add_subparsers(dest='command',required=True); sub.add_parser('login');
     for name in ['scan','block']:
-        p=sub.add_parser(name); p.add_argument('video'); p.add_argument('--report',default=None); p.add_argument('--scan-timeout',type=int,default=1800)
+        p=sub.add_parser(name); p.add_argument('video'); p.add_argument('--report',default=None); p.add_argument('--scan-timeout',type=int,default=1800); p.add_argument('--exclude-author',action='store_true',help='Never block the identified post author')
     a=ap.parse_args(); target=None
     if a.command!='login':
         target=canonical(a.video,VIDEO)
@@ -225,7 +225,8 @@ def main():
                 if a.command=='login':
                     input('Complete login in the browser, then press Enter here. Session remains local. '); return 0
                 urls,meta=scan(page,target,a.delay_ms,a.scan_timeout)
-                if a.command=='block': urls=order_targets(urls,meta['author'])
+                if a.command=='block' or a.exclude_author: urls=order_targets(urls,meta['author'],a.exclude_author)
+                meta['exclude_author']=a.exclude_author
                 path=Path(a.report or f'unsee-{time.time_ns()}.jsonl'); path.parent.mkdir(parents=True,exist_ok=True)
                 with path.open('x',encoding='utf-8') as f:
                     f.write(json.dumps({'event':'scan_complete','video':target,'targets':urls,**meta},ensure_ascii=False)+'\n'); f.flush(); os.fsync(f.fileno())
