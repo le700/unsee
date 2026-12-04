@@ -1,0 +1,56 @@
+test_duplicate_roleless_panels_stop_without_confirmation (test_round2.Round2BrowserTests.test_duplicate_roleless_panels_stop_without_confirmation) ... ok
+test_hidden_note_to_single_confirmed_result (test_round2.Round2BrowserTests.test_hidden_note_to_single_confirmed_result) ... ok
+test_known_container_never_falls_back_to_unrelated_more (test_round2.Round2BrowserTests.test_known_container_never_falls_back_to_unrelated_more) ... ok
+test_roleless_missing_explanation_stops_without_confirmation (test_round2.Round2BrowserTests.test_roleless_missing_explanation_stops_without_confirmation) ... ok
+test_invalid_later_target_stops_before_first_action (test_round2.Round2CoreTests.test_invalid_later_target_stops_before_first_action) ... ok
+test_single_target_requires_fresh_unprotected_observation (test_round2.Round2CoreTests.test_single_target_requires_fresh_unprotected_observation) ... ok
+test_delayed_nested_more_and_unrelated_controls (test_round3.Round3BrowserTests.test_delayed_nested_more_and_unrelated_controls) ... ok
+test_initial_short_loading_then_rows (test_round3.Round3BrowserTests.test_initial_short_loading_then_rows) ... ok
+test_nested_body_button_not_owned_by_reply_container (test_round3.Round3BrowserTests.test_nested_body_button_not_owned_by_reply_container) ... ok
+test_no_progress_clicks_once_and_stops (test_round3.Round3BrowserTests.test_no_progress_clicks_once_and_stops) ... ok
+test_same_author_new_rows_are_progress (test_round3.Round3BrowserTests.test_same_author_new_rows_are_progress) ... ok
+test_unresolved_row_marks_incomplete (test_round3.Round3BrowserTests.test_unresolved_row_marks_incomplete) ... ok
+test_unsettled_loading_and_deadline (test_round3.Round3BrowserTests.test_unsettled_loading_and_deadline) ... ok
+test_virtualized_list_keeps_union_but_is_incomplete (test_round3.Round3BrowserTests.test_virtualized_list_keeps_union_but_is_incomplete) ... ok
+test_cli_reports_partial_without_running_queue (test_round3.Round3CoreTests.test_cli_reports_partial_without_running_queue) ... ok
+test_incomplete_never_allows_execution (test_round3.Round3CoreTests.test_incomplete_never_allows_execution) ... ok
+test_already (test_unsee.BrowserTests.test_already) ... ok
+test_already_without_menu (test_unsee.BrowserTests.test_already_without_menu) ... ok
+test_ambiguous_menu (test_unsee.BrowserTests.test_ambiguous_menu) ... ok
+test_author_detected_and_last (test_unsee.BrowserTests.test_author_detected_and_last) ... ok
+test_author_missing_or_ambiguous (test_unsee.BrowserTests.test_author_missing_or_ambiguous) ... ok
+test_author_not_in_comments (test_unsee.BrowserTests.test_author_not_in_comments) ... ok
+test_full_status_already (test_unsee.BrowserTests.test_full_status_already) ... ok
+test_full_status_in_bio_ignored (test_unsee.BrowserTests.test_full_status_in_bio_ignored) ... ok
+test_full_status_in_body (test_unsee.BrowserTests.test_full_status_in_body) ... ok
+test_menu_outside_header (test_unsee.BrowserTests.test_menu_outside_header) ... ok
+test_menu_unrelated_region_excluded (test_unsee.BrowserTests.test_menu_unrelated_region_excluded) ... ok
+test_note_scan_and_author (test_unsee.BrowserTests.test_note_scan_and_author) ... ok
+test_plain_blocked_status (test_unsee.BrowserTests.test_plain_blocked_status) ... ok
+test_platform_rejection (test_unsee.BrowserTests.test_platform_rejection) ... ok
+test_queue_stops_and_records (test_unsee.BrowserTests.test_queue_stops_and_records) ... ok
+test_real_shape_roleless_confirmation (test_unsee.BrowserTests.test_real_shape_roleless_confirmation) ... ok
+test_roleless_confirmation_missing_cancel_stops (test_unsee.BrowserTests.test_roleless_confirmation_missing_cancel_stops) ... ok
+test_scan_nested_dedupe_and_mentions (test_unsee.BrowserTests.test_scan_nested_dedupe_and_mentions) ... ok
+test_single_path_menu (test_unsee.BrowserTests.test_single_path_menu) ... ok
+test_single_path_not_dots (test_unsee.BrowserTests.test_single_path_not_dots) ... ok
+test_success (test_unsee.BrowserTests.test_success) ... ok
+test_two_comment_lists (test_unsee.BrowserTests.test_two_comment_lists) ... ok
+test_unknown (test_unsee.BrowserTests.test_unknown) ... ok
+test_unlabelled_more_icon (test_unsee.BrowserTests.test_unlabelled_more_icon) ... ok
+test_user_info_author (test_unsee.BrowserTests.test_user_info_author) ... ok
+test_user_info_conflict (test_unsee.BrowserTests.test_user_info_conflict) ... ok
+test_author_and_explicit_protection_precede_queue (test_unsee.CoreTests.test_author_and_explicit_protection_precede_queue) ... ok
+test_author_order_without_browser (test_unsee.CoreTests.test_author_order_without_browser) ... ok
+test_exclude_author (test_unsee.CoreTests.test_exclude_author) ... ok
+test_no_5000_cap (test_unsee.CoreTests.test_no_5000_cap) ... ok
+test_note_url (test_unsee.CoreTests.test_note_url) ... ok
+test_protected_profiles_normalize_and_reject_unknown_scope (test_unsee.CoreTests.test_protected_profiles_normalize_and_reject_unknown_scope) ... ok
+test_protection_in_queue_stops_before_first_write (test_unsee.CoreTests.test_protection_in_queue_stops_before_first_write) ... ok
+test_roleless_confirmation_guard (test_unsee.CoreTests.test_roleless_confirmation_guard) ... ok
+test_target_validation (test_unsee.CoreTests.test_target_validation) ... ok
+
+----------------------------------------------------------------------
+Ran 51 tests in 31.295s
+
+OK
