@@ -87,11 +87,38 @@ async function unseePreview(tab, request) {
         }
       }
     }
-    const rows = root ? rowsOf(root).map(row => {
-      const links = all(row, 'a[href]').filter(a => a.closest(ITEM) === row && a.pathname.startsWith('/user/'));
-      const names = all(row, '[data-e2e="comment-username"], [data-e2e="comment-user-name"], .comment-username').filter(e => e.closest(ITEM) === row);
+    // Resolve only links owned by this row; never borrow a nested reply's avatar.
+    const resolveRowAccount = row => {
+      const owned = e => e.closest(ITEM) === row && !e.closest(RECOMMEND);
+      const links = all(row, 'a[href]').filter(a => owned(a) && a.pathname.startsWith('/user/'));
+      const account = a => {
+        try {
+          const u = new URL(a.href);
+          return u.origin === 'https://www.douyin.com' && !u.username && !u.password && /^\/user\/[A-Za-z0-9_-]+\/?$/.test(u.pathname) && u.pathname.replace(/\/$/, '') !== '/user/self' ? u.origin + u.pathname.replace(/\/$/, '') : null;
+        } catch (_) { return null; }
+      };
+      const identities = list => new Set(list.map(account));
+      const one = ids => ids.size === 1 && !ids.has(null) ? [...ids][0] : null;
+      const names = all(row, '[data-e2e="comment-username"], [data-e2e="comment-user-name"], .comment-username').filter(owned);
       const named = links.filter(a => names.some(n => a.contains(n) || n.contains(a)));
-      const urls = [...new Set((named.length ? named : links).map(a => a.href))];
+      const inAvatar = a => { const box = a.closest('.comment-item-avatar'); return !!box && owned(box); };
+      const avatars = links.filter(a => inAvatar(a) && all(a, 'img').some(img => owned(img) && img.closest('a[href]') === a));
+      const avatar = avatars.length === 1 ? account(avatars[0]) : null;
+      const result = value => ({urls: value ? [value] : [], hasLinks: links.length > 0});
+      if (avatars.length > 1 || (avatars.length === 1 && !avatar)) return result(null);
+      if (named.length) {
+        const known = one(identities(named));
+        return result(known && (!avatar || avatar === known) ? known : null);
+      }
+      const single = one(identities(links));
+      if (single) return result(single);
+      // Multiple accounts: a distinct visible text link must corroborate the sole avatar.
+      // Neither the DOM order nor a mentioned/replied-to account proves authorship.
+      if (avatar && links.some(a => a !== avatars[0] && !inAvatar(a) && text(a) && account(a) === avatar)) return result(avatar);
+      return result(null);
+    };
+    const rows = root ? rowsOf(root).map(row => {
+      const {urls} = resolveRowAccount(row);
       // An observed row key is for disappearance detection only, not proof of total coverage.
       const ownText = Array.from(row.childNodes).filter(n => n.nodeType === 3).map(n => n.textContent.trim()).join(' ');
       const key = row.getAttribute('data-comment-id') || row.getAttribute('data-cid') || JSON.stringify([urls, ownText]);
