@@ -10,16 +10,17 @@ vm.runInContext(source, context);
 const preview = context.unseePreview;
 const O = 'https://www.douyin.com';
 const P = O + '/note/456';
+const NOTE_SELECTOR = 'html > *:nth-child(2) > *:nth-child(1):text-is("评论(113)"):visible';
 const A = O + '/user/fixture-author';
 const B = O + '/user/fixture-b';
 const C = O + '/user/fixture-c';
 const row = (key, ...urls) => ({key, urls});
-const snap = (extra = {}) => ({href: P, rootCount: 1, ambiguousRoot: false, authorUrls: [A], rows: [row('1', A), row('2', B), row('3', B+'?from=reply'), row('4', C)], openers: 1, busy: false, pendingReplies: 0, endMarker: false, risk: false, ...extra});
+const snap = (extra = {}) => ({href: P, rootCount: 1, ambiguousRoot: false, authorUrls: [A], rows: [row('1', A), row('2', B), row('3', B+'?from=reply'), row('4', C)], openers: 1, noteDetailConfirmed: true, noteOpenerCount: 1, noteOpenerSelector: NOTE_SELECTOR, offscreenLoadingMarkers: 0, activeLoadingMarkers: 0, busy: false, pendingReplies: 0, endMarker: false, risk: false, ...extra});
 function fake(...samples) {
   const calls = [];
   const tab = {playwright: {
     evaluate: async fn => { assert.equal(typeof fn, 'function'); calls.push('read'); if (samples.length > 1) return samples.shift(); return samples[0]; },
-    locator: selector => ({click: async () => {assert.equal(selector, '[data-e2e="feed-comment-icon"]:visible'); calls.push('open');}})
+    locator: selector => ({click: async () => {assert.equal(selector, NOTE_SELECTOR); calls.push('open');}})
   }};
   return {tab, calls};
 }
@@ -56,7 +57,7 @@ test('wrong target never clicks and loses author on later navigation', async () 
   assert.equal(q.author,null); assert.deepEqual(q.commentCandidates,[]);
 });
 test('ambiguous comment list and ambiguous opener are not clicked', async () => {
-  for (const [s,reason] of [[snap({ambiguousRoot:true}), 'ambiguous_comment_list'],[snap({rootCount:0,rows:[],openers:2}),'comment_opener_not_unique']]) {
+  for (const [s,reason] of [[snap({ambiguousRoot:true}), 'ambiguous_comment_list'],[snap({rootCount:0,rows:[],noteOpenerCount:2}),'comment_opener_not_unique']]) {
     const f=fake(s); const r=await run(f); assert.equal(r.stopReason,reason); assert.deepEqual(f.calls,['read']);
   }
 });
@@ -89,4 +90,29 @@ test('reject invalid request fields and origin before DOM access', async () => {
   const f=fake(snap());
   for (const args of [{target:'https://evil.test/note/456'},{target:P,includeAuthor:'false'},{target:P,execute:true},{target:P,protectProfiles:['bad']},{target:P,protectProfiles:'bad'}]) await assert.rejects(preview(f.tab,args));
   assert.deepEqual(f.calls,[]);
+});
+
+
+test('closed note uses exact count instead of feed icon and refuses unknown detail', async () => {
+  const f = fake(snap({rootCount:0,rows:[],openers:9}), snap());
+  const r = await run(f); assert.equal(r.uiClicks,1); assert.equal(r.commentOpenMethod,'note_exact_count');
+  assert.equal(r.scanStatus,'observed_loaded'); assert.equal(r.complete,false);
+  const g = fake(snap({rootCount:0,rows:[],noteDetailConfirmed:false}));
+  assert.equal((await run(g)).stopReason,'note_detail_not_confirmed'); assert.deepEqual(g.calls,['read']);
+});
+test('opened list never toggles even if temporarily disappears', async () => {
+  const f = fake(snap(), snap({rootCount:0,rows:[]}), snap());
+  const r = await run(f); assert.equal(r.uiClicks,0); assert.ok(f.calls.every(c=>c==='read'));
+});
+test('persistent offscreen tail does not obstruct stable loaded sample', async () => {
+  const f = fake(snap({offscreenLoadingMarkers:1,pendingReplies:3})); const r = await run(f,{includeAuthor:true});
+  assert.equal(r.scanStatus,'observed_loaded'); assert.equal(r.offscreenLoadingMarkers,1); assert.equal(r.activeLoadingNow,false);
+  assert.equal(r.complete,false); assert.equal(r.executionAvailable,false); assert.equal(r.authorStatus,'deferred_coverage_unknown');
+});
+test('real busy state still waits or times out despite offscreen tail', async () => {
+  const busy = snap({offscreenLoadingMarkers:1,activeLoadingMarkers:1,busy:true});
+  const f = fake(busy); const r = await run(f);
+  assert.equal(r.scanStatus,'incomplete'); assert.equal(r.stopReason,'loading_or_sample_unsettled'); assert.equal(r.activeLoadingNow,true);
+  const g = fake(busy,snap({offscreenLoadingMarkers:1})); const q = await run(g);
+  assert.equal(q.scanStatus,'observed_loaded'); assert.equal(q.complete,false);
 });
