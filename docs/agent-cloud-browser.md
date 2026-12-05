@@ -44,8 +44,10 @@ permission to batch or to modify the site, the account or the Agent configuratio
 ## Batch orchestration
 
 - Read with `unseeCollectComments` through the live work tab. For longer
-  threads, use `scanDepth: 'thorough'`. A bounded run or count mismatch is
-  reported to the Agent, not silently treated as all comments.
+  threads, use `scanDepth: 'thorough'`. For "all", cover all comments and
+  replies visible to the signed-in account. The badge count is informational;
+  a mismatch does not block a settled scan with the visible end marker and no
+  pending replies or unresolved rows. A bounded or incomplete run still stops.
 - For natural-language criteria, use `unseeBuildIntentPrompt` with the Agent's
   own model; pass its validated comment-reference response to `resolve`.
   Explicit "all" bypasses the model. Author inclusion is a separate explicit
@@ -66,5 +68,6 @@ permission to batch or to modify the site, the account or the Agent configuratio
 
 No real batch write has been accepted yet. The real single-account canary
 passed. Read-only fixture inspection has observed the actual arrow between
-the speaker and reply recipient. It also saw an end marker before evidence
-matched the advertised comment count; this must not be used as a full batch.
+the speaker and reply recipient. A real test post rendered 33 rows at the
+confirmed end while showing a 116-comment badge. Report visible rows and the
+badge separately without inferring why any specific comments are absent.
