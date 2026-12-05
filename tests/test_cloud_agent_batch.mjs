@@ -52,3 +52,15 @@ test('stop never advances the roster',()=>{
   assert.throws(()=>applyBatchCommand(run,'next'),/run_stopped/);
   assert.equal(applyBatchCommand(run,'status').counts.queued,3);
 });
+
+test('visible full scope follows settled pagination, not the site-wide badge',()=>{
+  const run=buildManagedBatch(req,{...scan,displayedCommentTotal:116});
+  assert.equal(run.coverage.scope,'visible_to_current_account');
+  assert.equal(run.coverage.observedRows,1);
+  assert.equal(run.coverage.displayedTotal,116);
+  assert.equal(run.entries.length,3);
+  assert.equal(buildManagedBatch(req,{...scan,displayedCommentTotal:null,displayedCommentTotalChanged:true}).coverage.displayedTotal,null);
+  assert.throws(()=>buildManagedBatch(req,{...scan,displayedCommentTotal:116,pendingReplyControls:2}),/comment_scan_not_ready/);
+  assert.throws(()=>buildManagedBatch(req,{...scan,displayedCommentTotal:116,stopReason:'scan_budget_exhausted'}),/comment_scan_not_ready/);
+  assert.throws(()=>buildManagedBatch(req,{...scan,displayedCommentTotal:116,commentEvidence:{...scan.commentEvidence,capped:true}}),/comment_scan_not_ready/);
+});
