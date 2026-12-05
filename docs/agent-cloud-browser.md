@@ -93,3 +93,34 @@ last and cannot be reached while a previous confirmation is unresolved. The
 author flag is not part of the model's response. For a preview-only request,
 do not call execute. The scan uses the current 1,000-row evidence budget
 and does not turn a capped or incomplete scan into a write batch.
+
+### Recovery in the Agent's cloud browser
+
+Load `cloud_agent_comment_capture.js` for the live scan, and bind the
+Playwright and scroll handles for the same tab with `unseeCloudWorkTab`.
+Pass recovery options as the third argument to `unseePrepareSelection`:
+
+- `checkpoint(snapshot, metrics)` sends `{snapshot,metrics}` on stdin to
+  `node cloud_agent_batch.mjs STATE VIEWER scan-save RUN_ID`. It writes
+  after each 25 new rows and at completion/interruption, with the scan
+  phase, reply count and elapsed time. `scan-load` reads the last retained
+  checkpoint; partial snapshots never authorize writes.
+- `replaceWorkTab(target, previous)` closes the failed Agent-owned tab
+  and opens a new tab at the same source. The workflow makes at most one
+  automatic read-only rescan. It revalidates all rows instead of assuming
+  a newly opened page kept the same pagination state. The cap remains 1,000.
+- Provide `host.createProfileTab` to use a fresh profile tab per target.
+  The workflow closes the previous profile tab and reloads the work tab
+  once after the roster is durably frozen, freeing the expanded comment UI
+  before starting writes. On a known browser transport failure before
+  submission, it may open the same target once in a fresh tab.
+- Re-enter with `unseeResumeSelectionBatch(tabs, request, host)` and the
+  same journal/run ID. It never rebuilds the roster from new comments.
+  After submission and before a confirmed outcome, only a fresh readback
+  can advance the queue. It never issues a second confirmation for the
+  same uncertain account. The work author stays last.
+
+`cloud_agent_session.js` is also available for an Agent cloud session that
+cannot bridge to the durable journal. Preserve its returned run object and
+use fresh, sequential profile tabs. It can continue while that session is
+alive only. Do not claim it can recover after losing the entire session.

@@ -109,7 +109,27 @@ export function withBatchJournal(folder, viewerHandle, fn) {
   try {
     db.exec('PRAGMA busy_timeout=2000; PRAGMA synchronous=FULL; CREATE TABLE IF NOT EXISTS runs (id TEXT PRIMARY KEY, viewer TEXT NOT NULL, record TEXT NOT NULL) STRICT; BEGIN IMMEDIATE');
     const key=createHash('sha256').update(viewerHandle).digest('hex');
+    db.exec('CREATE TABLE IF NOT EXISTS scan_checkpoints (id TEXT PRIMARY KEY, viewer TEXT NOT NULL, record TEXT NOT NULL) STRICT');
     const result=fn({
+      loadScan(id) {
+        const item=db.prepare('SELECT viewer,record FROM scan_checkpoints WHERE id=?').get(id);
+        if(item&&item.viewer!==key)throw Error('viewer_mismatch');
+        return item?JSON.parse(item.record):null;
+      },
+      saveScan(id,snapshot,metrics) {
+        if(!identifier(id)||!work(snapshot?.target)||!profile(snapshot.author)||
+          snapshot.commentEvidence?.accountWrites!==0||
+          !Array.isArray(snapshot.commentEvidence?.rows)||snapshot.commentEvidence.rows.length>1000||
+          !['bounded','observed_end'].includes(snapshot.scanStatus))throw Error('invalid_scan_checkpoint');
+        const old=this.loadScan(id);
+        if(old&&(old.snapshot.target!==snapshot.target||old.snapshot.author!==snapshot.author))throw Error('scan_checkpoint_source_changed');
+        if(old&&old.snapshot.scanStatus==='observed_end'&&snapshot.scanStatus!=='observed_end')return false;
+        if(old&&snapshot.scanStatus!=='observed_end'&&old.snapshot.commentEvidence.rows.length>snapshot.commentEvidence.rows.length)return false;
+        const record=JSON.stringify({snapshot,metrics});
+        if(record.length>6_000_000)throw Error('scan_checkpoint_too_large');
+        db.prepare('INSERT INTO scan_checkpoints VALUES (?,?,?) ON CONFLICT(id) DO UPDATE SET record=excluded.record').run(id,key,record);
+        return true;
+      },
       load(id) {
         const item=db.prepare('SELECT viewer,record FROM runs WHERE id=?').get(id);
         if (item && item.viewer!==key) throw Error('viewer_mismatch');
@@ -135,9 +155,11 @@ if (process.argv[1] && import.meta.url===pathToFileURL(resolve(process.argv[1]))
   process.umask(0o077);
   try {
     const [dir,viewer,verb,id]=process.argv.slice(2);
-    if (!dir||!identifier(id)||!['freeze','next','arm','finish','recover','status','stop'].includes(verb)) throw Error('invalid_batch_arguments');
-    const input=['next','status','stop'].includes(verb)?null:JSON.parse(readFileSync(0,'utf8'));
+    if (!dir||!identifier(id)||!['freeze','next','arm','finish','recover','status','stop','scan-save','scan-load'].includes(verb)) throw Error('invalid_batch_arguments');
+    const input=['next','status','stop','scan-load'].includes(verb)?null:JSON.parse(readFileSync(0,'utf8'));
     const output=withBatchJournal(dir,viewer,j=>{
+      if(verb==='scan-load')return j.loadScan(id);
+      if(verb==='scan-save')return {saved:j.saveScan(id,input?.snapshot,input?.metrics)};
       const run=j.load(id);
       if (verb==='freeze') {
         if (run || input?.request?.runId!==id || input?.request?.viewerHandle!==viewer) throw Error('freeze_conflict');

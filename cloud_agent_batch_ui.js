@@ -24,6 +24,7 @@ async function unseeBatchOpen(tabs,step) {
   await unseeBatchCheck(tabs,step);
   const tab=tabs.profileTab,base={runId:step.runId,profile:step.profile,tabId:tab.id};
   if (await tab.url()!==step.profile) await tab.goto(step.profile);
+  await tab.playwright.waitForURL(step.profile,{timeout:10000,waitUntil:'domcontentloaded'});
   if (await unseeBatchPositive(tab,step.profile)) return {...base,status:'already'};
   const header=tab.playwright.locator('[data-e2e="user-info"] span').filter({hasText:/^\s*抖音号\s*[:：]\s*\S+\s*$/u});
   try {await header.first().waitFor({state:'visible',timeout:5000});} catch (e) {
@@ -58,28 +59,42 @@ async function unseeBatchReadback(tabs,step) {
   if (!['unknown','confirm_intent_recorded'].includes(step?.status)) throw Error('no_pending_confirmation');
   await unseeBatchCheck(tabs,step);
   if (await tabs.profileTab.url()!==step.profile) await tabs.profileTab.goto(step.profile);
+  await tabs.profileTab.playwright.waitForURL(step.profile,{timeout:10000,waitUntil:'domcontentloaded'});
   if (!(await unseeBatchPositive(tabs.profileTab,step.profile,8500))) throw Error('no_verified_result');
   return {runId:step.runId,profile:step.profile,tabId:tabs.profileTab.id,status:'blocked_verified'};
 }
 
-/* One command from the Agent, one persisted step at a time. The callbacks
- * are the host's supported browser and local journal calls, not page code.
- * On uncertain writes, stop the run; a return never repeats confirmation. */
+/* Browser transport failures can be recovered by the host, never by
+ * repeating a submitted confirmation. Only a verified readback advances. */
+function unseeIsBrowserTransportError(error) {
+  return /renderer crashed|runtime\.evaluate timed out|page\.enable timed out|tab (?:is )?closed/i.test(String(error));
+}
+
 async function unseeRunManagedBatch(runId,host) {
   if (!host || !['journal','open','send','recover','isStopped'].every(k=>typeof host[k]==='function')) {
     throw Error('managed_agent_host_required');
   }
-  const local=(cmd,payload)=>host.journal(runId,cmd,payload);
+  const local=async (cmd,payload)=>host.journal(runId,cmd,payload);
+  const rotate=async (phase,entry,error)=>typeof host.rotateProfile==='function'&&
+    !await host.isStopped()&&await host.rotateProfile({phase,entry,error})!==false;
   while (!await host.isStopped()) {
     const entry=await local('next');
     if (entry.status==='done') return local('status');
     if (entry.operation==='readback_only') {
-      const prior=await host.recover(entry).catch(()=>null);
-      if (!prior) return local('status');
+      await rotate('readback',entry).catch(()=>false);
+      const prior=await Promise.resolve().then(()=>host.recover(entry)).catch(()=>null);
+      if (!prior || prior.status!=='blocked_verified') return local('status');
       await local('recover',prior);
       continue;
     }
-    const prepared=await host.open(entry);
+    let prepared;
+    try {
+      await rotate('before_profile',entry);
+      prepared=await host.open(entry);
+    } catch (error) {
+      if (!unseeIsBrowserTransportError(error)||!await rotate('open',entry,error).catch(()=>false)) throw error;
+      prepared=await host.open(entry);
+    }
     if (await host.isStopped()) break;
     if (prepared.status==='already'||prepared.status==='self_skipped') {
       await local('finish',prepared);
@@ -89,9 +104,11 @@ async function unseeRunManagedBatch(runId,host) {
     if (await host.isStopped()) break;
     try {
       await local('finish',await host.send(prepared,permit));
-    } catch (e) {
+    } catch (error) {
+      // Persist uncertainty even if no new tab can be created. Calling send
+      // again for this entry is never an available recovery action.
       await local('finish',{...permit,status:'unknown'}).catch(()=>{});
-      return local('status');
+      if (!unseeIsBrowserTransportError(error)||typeof host.rotateProfile!=='function') return local('status');
     }
   }
   return local('status');

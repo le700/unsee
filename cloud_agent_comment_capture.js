@@ -1,7 +1,7 @@
 /* Browser-session entry point. Only reads rendered Douyin UI and uses its
  * visible expand/scroll controls. Load this file as JS in the Agent's cloud
  * browser tool, not in the page or browser DevTools. */
-async function unseeCaptureCloudComments(tab, target) {
+async function unseeCaptureCloudComments(tab, target, options={}) {
   const W=/^https:\/\/www\.douyin\.com\/(video|note)\/\d+$/;
   const P=/^https:\/\/www\.douyin\.com\/user\/(?!self$)[\w-]+$/;
   if (!W.test(target) || await tab.url()!==target) throw Error('wrong_source_tab');
@@ -15,7 +15,7 @@ async function unseeCaptureCloudComments(tab, target) {
   }
   await roots.first().waitFor({state:'visible',timeout:9000});
   const rows=new Map(), counts=new Set(), started=Date.now();
-  let author=null, sample, previous=null, stable=0, lastSignature='', capped=false, removed=false, reason='scan_budget_exhausted';
+  let author=null, sample, previous=null, lastSaved=-25, phase='sample', stable=0, lastSignature='', capped=false, removed=false, reason='scan_budget_exhausted';
   async function capture() {
     return tab.playwright.evaluate(({root,item})=>{
       const visible=e=>!!e?.getClientRects().length&&!e.closest('[hidden],[aria-hidden="true"]')&&
@@ -62,7 +62,16 @@ async function unseeCaptureCloudComments(tab, target) {
         busy:leaves.some(x=>/^(加载中|正在加载)$/.test(x)),end:leaves.includes('暂时没有更多评论')};
     },{root,item});
   }
-  for(let i=0;i<=180&&Date.now()-started<240000;i++) {
+  const emit=async (label,force=false)=>{
+    if(typeof options.checkpoint!=='function'||!author||!sample||
+       !force&&rows.size-lastSaved<25)return;
+    const snapshot=exportScan(label);
+    await options.checkpoint(snapshot,{phase,rows:rows.size,visibleRows:sample.entries.length,
+      pendingReplies:sample.replies,elapsedMs:Date.now()-started});
+    lastSaved=rows.size;
+  };
+  try { for(let i=0;i<=180&&Date.now()-started<240000;i++) {
+    phase='sample';
     if(await tab.url()!==target) throw Error('comment_source_changed');
     sample=await capture();
     if(sample.gate) throw Error('site_restriction_visible');
@@ -86,6 +95,7 @@ async function unseeCaptureCloudComments(tab, target) {
         ambiguous:false,body:r.body,parentKey});
     }
     if(unique.size!==keys.length)throw Error('ambiguous_comment_identity');
+    await emit('scan_in_progress');
     if(capped){reason='evidence_cap';break;}
     if(sample.end&&!sample.replies&&!sample.busy&&valid){reason='observed_end_marker';break;}
     if(!sample.replies&&!sample.position){reason='comment_scroll_unavailable';break;}
@@ -94,15 +104,23 @@ async function unseeCaptureCloudComments(tab, target) {
     lastSignature=signature;
     if(stable>=3){reason='comment_scan_stalled';break;}
     if(sample.replies){
+      phase='expand_reply';
       const controls=roots.first().getByRole('button',{name:/^(展开\s*\d+\s*条回复|查看更多回复|展开更多回复|展开更多)$/});
       if(!await controls.count())throw Error('reply_control_unavailable');
       await controls.first().click({timeout:6000});
     }else{
+      phase='scroll';
       if(typeof tab.scroll!=='function')throw Error('cloud_tab_scroll_unavailable');
       await tab.scroll(sample.position.point,'down',0.9);
     }
+  } } catch(error) {
+    if(!/renderer crashed|runtime\.evaluate timed out|page\.enable timed out/i.test(String(error))||!sample||!author)throw error;
+    reason='browser_interrupted';
   }
   if(!sample||!author)throw Error('comment_scan_unavailable');
+  await emit(reason,true);
+  return exportScan(reason);
+  function exportScan(reason){
   const out=[...rows.values()].map(({parentKey,...r})=>{
     const parentRef=parentKey===null?null:rows.get(parentKey)?.ref??null;
     return {...r,parentRef,relation:parentRef?'thread_parent':parentKey===null?'top_level':'unresolved_reply_parent'};
@@ -113,6 +131,7 @@ async function unseeCaptureCloudComments(tab, target) {
     unresolvedRowsCurrent:sample.entries.filter(r=>!P.test(r.sender)).length,rowsRemovedObserved:removed,
     commentCandidates:[...new Set(out.map(r=>r.sender).filter(u=>u!==author))],
     commentEvidence:{format:'unsee-comment-evidence-v1',coverage:'observed_only',capped,accountWrites:0,rows:out}};
+  }
 }
 
 /* The tool exposes scroll on the CUA tab and locators on its Playwright
@@ -120,6 +139,6 @@ async function unseeCaptureCloudComments(tab, target) {
 function unseeCloudWorkTab(playwrightTab,cuaTab) {
   if(!playwrightTab?.id || playwrightTab.id!==cuaTab?.id ||
      !playwrightTab.playwright || typeof cuaTab.scroll!=='function') throw Error('cloud_tab_binding_mismatch');
-  return {id:playwrightTab.id,url:()=>playwrightTab.url(),goto:url=>playwrightTab.goto(url),
+  return {id:playwrightTab.id,url:()=>playwrightTab.url(),goto:url=>playwrightTab.goto(url),reload:()=>playwrightTab.reload(),
     playwright:playwrightTab.playwright,scroll:(...args)=>cuaTab.scroll(...args)};
 }

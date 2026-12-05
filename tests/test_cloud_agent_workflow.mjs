@@ -82,3 +82,68 @@ test('the classifier cannot add an author that the user did not request',async()
     assert.deepEqual(h.seen,[peer]);
   }finally{h.cleanup();}
 });
+
+test('renderer crash before submit rotates the tab; after submit it only reads back',async()=>{
+  const folder=mkdtempSync(join(tmpdir(),'unsee-crash-'));
+  try{
+    const run=buildManagedBatch({...request,mode:'selected',selection:[{sender:peer,text:'match',rowId:'r1'}]},scan);
+    withBatchJournal(folder,request.viewerHandle,j=>j.write(run,true));
+    const phases=[], sent=[];
+    const batch=runInNewContext(sources+'\nunseeRunManagedBatch;');
+    const status=await batch(request.runId,{
+      isStopped:async()=>false,
+      rotateProfile:async({phase})=>{phases.push(phase);return true;},
+      journal:async(id,action,payload)=>withBatchJournal(folder,request.viewerHandle,j=>{
+        const r=j.load(id), result=applyBatchCommand(r,action,payload);
+        if(!['status','next'].includes(action))j.write(r,false);
+        return result;
+      }),
+      open:async step=>{
+        if(step.profile===peer&&!phases.includes('open'))throw Error("The tab's renderer crashed");
+        return {runId:step.runId,profile:step.profile,status:'confirm_ready',tabId:'in-use'};
+      },
+      send:async(prepared,permit)=>{
+        assert.equal(permit.status,'confirm_intent_recorded');
+        sent.push(prepared.profile);
+        if(prepared.profile===peer)throw Error('Runtime.evaluate timed out');
+        return {...prepared,status:'blocked_verified'};
+      },
+      recover:async step=>({...step,status:'blocked_verified',tabId:'replacement'})
+    });
+    assert.deepEqual(phases,['before_profile','open','readback','before_profile']);
+    assert.deepEqual(sent,[peer,author]);
+    assert.equal(status.counts.blocked_verified,2);
+  }finally{rmSync(folder,{recursive:true,force:true});}
+});
+
+test('keeps largest partial scan across restart and protects it by viewer',()=>{
+  const folder=mkdtempSync(join(tmpdir(),'unsee-scan-'));
+  try{
+    const partial={...scan,scanStatus:'bounded',stopReason:'browser_interrupted'};
+    assert.equal(withBatchJournal(folder,request.viewerHandle,j=>j.saveScan('flow',partial,{phase:'expand_reply'})),true);
+    const smaller={...partial,commentEvidence:{...partial.commentEvidence,rows:[]}};
+    assert.equal(withBatchJournal(folder,request.viewerHandle,j=>j.saveScan('flow',smaller,{})),false);
+    assert.equal(withBatchJournal(folder,request.viewerHandle,j=>j.loadScan('flow')).snapshot.commentEvidence.rows.length,3);
+    assert.throws(()=>withBatchJournal(folder,'different',j=>j.loadScan('flow')),/viewer_mismatch/);
+    assert.equal(withBatchJournal(folder,request.viewerHandle,j=>j.saveScan('flow',scan,{})),true);
+    assert.equal(withBatchJournal(folder,request.viewerHandle,j=>j.saveScan('flow',partial,{})),false);
+  }finally{rmSync(folder,{recursive:true,force:true});}
+});
+
+test('live capture preserves its last sample and checkpoint when the renderer crashes',async()=>{
+  const captureSrc=readFileSync(new URL('../cloud_agent_comment_capture.js',import.meta.url),'utf8');
+  const capture=runInNewContext(captureSrc+'\nunseeCaptureCloudComments;');
+  const handles={count:async()=>1,filter(){return this;},first(){return this;},waitFor:async()=>{}};
+  const snap={authors:[author],entries:[{rowId:'c',sender:peer,senderLabel:'Peer',parent:-1,
+    body:{kind:'text',text:'match',truncated:false}}],
+    count:2,replies:0,position:{point:[1,1],top:0,max:500},gate:false,busy:false,end:false};
+  const snapshots=[];
+  const tab={url:async()=>target,playwright:{locator:()=>handles,evaluate:async()=>snap},
+    scroll:async()=>{throw Error("The tab's renderer crashed");}};
+  const result=await capture(tab,target,{checkpoint:async(data,metrics)=>snapshots.push([data,metrics])});
+  assert.equal(result.stopReason,'browser_interrupted');
+  assert.equal(result.commentEvidence.rows.length,1);
+  assert.equal(result.commentEvidence.accountWrites,0);
+  assert.equal(snapshots.at(-1)[1].phase,'scroll');
+  assert.throws(()=>buildManagedBatch({...request,mode:'all'},result),/comment_scan_not_ready/);
+});
