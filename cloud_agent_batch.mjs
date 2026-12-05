@@ -1,0 +1,149 @@
+import { createHash } from 'node:crypto';
+import { mkdirSync, readFileSync } from 'node:fs';
+import { resolve, join } from 'node:path';
+import { DatabaseSync } from 'node:sqlite';
+import { pathToFileURL } from 'node:url';
+
+const profile = u=>typeof u==='string' && /^https:\/\/www\.douyin\.com\/user\/(?!self$)[A-Za-z0-9_-]+$/.test(u);
+const work = u=>typeof u==='string' && /^https:\/\/www\.douyin\.com\/(?:note|video)\/\d+$/.test(u);
+const identifier = s=>typeof s==='string' && /^[A-Za-z0-9_-]{1,80}$/.test(s);
+const account = s=>typeof s==='string' && /^[\p{L}\p{N}_.-]{1,48}$/u.test(s);
+const completed = new Set(['blocked_verified','already','self_skipped']);
+const clean = value=>JSON.parse(JSON.stringify(value));
+
+export function buildManagedBatch(req, scan) {
+  if (!req || !identifier(req.runId) || !work(req.target) || !account(req.viewerHandle) ||
+      !['all','selected'].includes(req.mode) || typeof req.includeAuthor!=='boolean' ||
+      req.mode==='selected'&&req.includeAuthor || req.mode==='all'&&Object.hasOwn(req,'selection')) {
+    throw Error('invalid_explicit_batch_request');
+  }
+  if (!scan || scan.target!==req.target || !profile(scan.author) ||
+      scan.scanStatus!=='observed_end' || scan.stopReason!=='observed_end_marker' ||
+      scan.pendingLoadingRowsCurrent!==0 || scan.unresolvedRowsCurrent!==0 ||
+      scan.pendingReplyControls!==0 || scan.activeLoadingNow!==false ||
+      scan.rowsRemovedObserved!==false || scan.commentEvidence?.capped===true ||
+      !Array.isArray(scan.commentCandidates) || scan.commentCandidates.length>5000 ||
+      scan.commentCandidates.some(u=>!profile(u))) throw Error('comment_scan_not_ready');
+  if (req.mode==='all' && (scan.displayedCommentTotalChanged!==false ||
+      !Number.isSafeInteger(scan.displayedCommentTotal) ||
+      !Array.isArray(scan.commentEvidence?.rows) || scan.commentEvidence.capped!==false ||
+      scan.commentEvidence.rows.length<scan.displayedCommentTotal)) throw Error('comment_count_not_reconciled');
+  if (!Array.isArray(req.protectProfiles) || req.protectProfiles.some(u=>!profile(u))) throw Error('invalid_protection_list');
+  const protect=new Set(req.protectProfiles);
+  const observed=[...new Set(scan.commentCandidates)].filter(p=>p!==scan.author&&!protect.has(p));
+  const selected=new Set();
+  if (req.mode==='selected') {
+    const rows=scan.commentEvidence?.rows;
+    if (!Array.isArray(req.selection) || req.selection.length>1000 || !Array.isArray(rows) ||
+        scan.commentEvidence.capped!==false) throw Error('invalid_selection');
+    for (const x of req.selection) {
+      if (!x || !observed.includes(x.sender) || selected.has(x.sender) ||
+          typeof x.text!=='string' || !x.text.trim() || x.text.length>5000 ||
+          !(x.rowId===null || typeof x.rowId==='string'&&x.rowId.length>0&&x.rowId.length<=256) ||
+          rows.filter(r=>r.sender===x.sender && r.ambiguous===false && !r.body?.truncated &&
+            r.body?.text===x.text && (x.rowId===null || r.rowId===x.rowId)).length!==1) {
+        throw Error('selection_evidence_mismatch');
+      }
+      selected.add(x.sender);
+    }
+  }
+  const entries=observed.filter(p=>req.mode==='all'||selected.has(p)).map(profile=>({profile,role:'commenter',state:'queued'}));
+  if (req.includeAuthor&&!protect.has(scan.author)) entries.push({profile:scan.author,role:'author',state:'queued'});
+  return {version:1,runId:req.runId,target:req.target,viewerHandle:req.viewerHandle,author:scan.author,
+    mode:req.mode,includeAuthor:req.includeAuthor,entries,cancelled:false};
+}
+
+function summary(run) {
+  const counts={queued:0,confirm_intent_recorded:0,unknown:0,blocked_verified:0,already:0,self_skipped:0};
+  for (const e of run.entries) counts[e.state]++;
+  return {runId:run.runId,target:run.target,stopped:run.cancelled,planned:run.entries.length,counts,
+    done:!run.cancelled&&run.entries.every(e=>completed.has(e.state))};
+}
+
+function step(run,e) {
+  return {runId:run.runId,target:run.target,profile:e.profile,role:e.role,
+    author:run.author,viewerHandle:run.viewerHandle,status:e.state};
+}
+
+export function applyBatchCommand(run, action, data=null) {
+  if (!run || run.version!==1) throw Error('unknown_batch');
+  if (action==='status') return summary(run);
+  if (action==='stop') {run.cancelled=true;return summary(run);}
+  if (run.cancelled && !['finish','recover'].includes(action)) throw Error('run_stopped');
+  const entry=run.entries.find(e=>!completed.has(e.state));
+  if (action==='next') {
+    if (!entry) return {status:'done',...summary(run)};
+    return {...step(run,entry),operation:entry.state==='queued'?'open_dialog':'readback_only'};
+  }
+  if (!entry || data?.runId!==run.runId || data.profile!==entry.profile) throw Error('not_current_entry');
+  if (action==='arm') {
+    if (entry.state!=='queued' || data?.status!=='confirm_ready' || typeof data.tabId!=='string' ||
+        !/^[A-Za-z0-9_-]{1,128}$/.test(data.tabId)) throw Error('send_permit_not_available');
+    entry.state='confirm_intent_recorded';
+    entry.tabId=data.tabId;
+    return {...step(run,entry),tabId:entry.tabId};
+  }
+  if (action==='finish'||action==='recover') {
+    const result=data.status;
+    if (!['blocked_verified','already','self_skipped','unknown'].includes(result) ||
+        (['already','self_skipped'].includes(result) &&
+          (action!=='finish'||entry.state!=='queued'||run.cancelled)) ||
+        (['blocked_verified','unknown'].includes(result) &&
+          !['confirm_intent_recorded','unknown'].includes(entry.state)) ||
+        (action==='finish'&&entry.state==='confirm_intent_recorded'&&data.tabId!==entry.tabId) ||
+        (action==='recover'&&!['blocked_verified','unknown'].includes(result))) throw Error('invalid_entry_result');
+    entry.state=result;
+    return summary(run);
+  }
+  throw Error('unknown_batch_command');
+}
+
+export function withBatchJournal(folder, viewerHandle, fn) {
+  if (!account(viewerHandle)) throw Error('invalid_viewer');
+  mkdirSync(folder,{recursive:true,mode:0o700});
+  const db=new DatabaseSync(join(folder,'managed-unsee.sqlite'));
+  try {
+    db.exec('PRAGMA busy_timeout=2000; PRAGMA synchronous=FULL; CREATE TABLE IF NOT EXISTS runs (id TEXT PRIMARY KEY, viewer TEXT NOT NULL, record TEXT NOT NULL) STRICT; BEGIN IMMEDIATE');
+    const key=createHash('sha256').update(viewerHandle).digest('hex');
+    const result=fn({
+      load(id) {
+        const item=db.prepare('SELECT viewer,record FROM runs WHERE id=?').get(id);
+        if (item && item.viewer!==key) throw Error('viewer_mismatch');
+        return item?JSON.parse(item.record):null;
+      },
+      write(run, create) {
+        if (run.viewerHandle!==viewerHandle) throw Error('viewer_mismatch');
+        const args=JSON.stringify(run);
+        const changes=create?db.prepare('INSERT INTO runs VALUES (?,?,?)').run(run.runId,key,args).changes:
+          db.prepare('UPDATE runs SET record=? WHERE id=? AND viewer=?').run(args,run.runId,key).changes;
+        if (changes!==1) throw Error('durable_write_failed');
+      }
+    });
+    db.exec('COMMIT');
+    return result;
+  } catch(e) {
+    try {db.exec('ROLLBACK');} catch {}
+    throw e;
+  } finally {db.close();}
+}
+
+if (process.argv[1] && import.meta.url===pathToFileURL(resolve(process.argv[1])).href) {
+  process.umask(0o077);
+  try {
+    const [dir,viewer,verb,id]=process.argv.slice(2);
+    if (!dir||!identifier(id)||!['freeze','next','arm','finish','recover','status','stop'].includes(verb)) throw Error('invalid_batch_arguments');
+    const input=['next','status','stop'].includes(verb)?null:JSON.parse(readFileSync(0,'utf8'));
+    const output=withBatchJournal(dir,viewer,j=>{
+      const run=j.load(id);
+      if (verb==='freeze') {
+        if (run || input?.request?.runId!==id || input?.request?.viewerHandle!==viewer) throw Error('freeze_conflict');
+        const fresh=buildManagedBatch(input.request,input.scan);
+        j.write(fresh,true); return summary(fresh);
+      }
+      const result=applyBatchCommand(run,verb,input);
+      if (!['next','status'].includes(verb)) j.write(run,false);
+      return clean(result);
+    });
+    console.log(JSON.stringify(output));
+  } catch(e) { console.error(e.message); process.exitCode=1; }
+}
