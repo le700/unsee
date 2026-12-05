@@ -1,4 +1,8 @@
+<p align="center"><img src="assets/unsee-logo.png" alt="Unsee logo" width="120"></p>
+
 <h1 align="center">Unsee 不见</h1>
+
+<p align="center"><strong>简体中文</strong> · <a href="README.en.md">English</a></p>
 
 <p align="center"><strong>把抖音评论区交给 Agent，按你的条件筛选账号并批量拉黑。</strong></p>
 
@@ -85,4 +89,6 @@ Unsee 使用 Agent 已有、获授权且登录抖音的云浏览器，通过其�
 
 **[阅读云浏览器接入说明](https://github.com/le700/unsee/blob/feat/durable-native-host/docs/agent-cloud-browser.md)**
 
-云浏览器实现位于 [`feat/durable-native-host`](https://github.com/le700/unsee/tree/feat/durable-native-host) 分支；`main` 保留独立的 Python CLI。
+旧版 Python CLI 属于独立开发路径，与上述云浏览器接入流程分开。
+
+云浏览器实现位于 [开发分支](https://github.com/le700/unsee/tree/feat/durable-native-host)；`main` 保留独立的 Python CLI。
