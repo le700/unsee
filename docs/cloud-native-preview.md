@@ -55,3 +55,24 @@ The previous real hosted run reported a failed first-open using the feed icon, f
 Plain loading labels below a clipped scrollable list viewport, outside comment/reply rows, are counted separately as offscreenLoadingMarkers. Explicit aria-busy, progressbar and active loading text remain blocking. Reports include commentOpenMethod, activeLoadingMarkers, offscreenLoadingMarkers and activeLoadingNow. This is a geometry heuristic for the loaded sample only, not a statement that network loading or pagination is finished. complete and executionAvailable are always false; there are no scroll, pagination or write actions.
 
 Local tests: Node fake-driver 16/16 (four added), offline Chromium synthetic DOM 10/10 (six added). The synthetic DOM harness emulates the hosted locator, so actual supported locator syntax and detail-region matching still require hosted read-only verification. The exact real detail container structure was not supplied in the feedback; if recognized detail selectors do not identify it, record note_detail_not_confirmed and obtain the actual DOM structure rather than broadening clicks indiscriminately. CI is the independent native JS workflow; legacy Windows Python fixture failure remains separate.
+
+## Bounded native scan milestone
+
+Retain the previously component-verified preview unchanged. Paste both cloud_native_preview.js and cloud_native_scan.js into the same authorized host JS invocation, then call:
+
+```js
+await unseeBoundedScan(tab, {
+  target: 'https://www.douyin.com/note/7714616625743310834',
+  includeAuthor: false
+})
+```
+
+This invocation can open the comment list (using the existing preview) and expand scoped in-view reply controls via the supported locator. It performs no account mutations. It will stop with scroll_capability_unavailable if list scrolling becomes necessary and no supported host scroll callback has been supplied. Do not substitute evaluate mutations, hidden API calls, or a guessed browser method.
+
+For a host that has documented and verified list scrolling, bind that capability once as the third argument `{scrollList: async spec => ...}`. The fixed callback contract receives the DOM-derived recognized list selector, current top/max scroll positions, viewport-verified x/y and positive deltaY (70% of list client height). It must perform a supported UI scroll inside that list only, using the host's own documented operation. The adapter re-reads the list to verify observed progress; it never trusts a success return alone. The current feedback established scroll movement but did not establish the exact supported method signature. No host-specific callback implementation is claimed or guessed here. A missing callback does not prevent scoped reply expansion.
+
+Budget: 30 seconds checked between calls (includes initial preview; not a cancellation guarantee for an in-flight host call), at most 12 reply/scroll actions after preview, 80 additional snapshots, and 12 polling samples per action. Opening the comment panel is separately counted in uiClicks. One action at a time; after a reply click require a new observed row, after a scroll require movement or new observed rows, then require stability. Do not repeatedly click a stalled control. The script reads DOM only in evaluate; locator clicks and the explicitly provided UI callback are the only interaction routes. It restricts scrolling to a recognized list alias and visible hit-tested geometry. A missing or ambiguous list, risk prompt, changed author, conflicting explicit comment ID, unresolved row, unsettled loading or exhausted budget stops the run.
+
+Report additions: baselineRows, addedRowObservations, removedRowObservations, observedCommentCandidates, initialObservedUnique, observedUnique (bounded snapshots, or initial count if no additional snapshot), replyClicks, scrolls, scanSamples, events and limits. Counts of row additions/removals are observed transitions, not globally unique comments. Fallback row keys are heuristic when no explicit comment ID exists. The author remains separately deferred and excluded from commenter candidates; protected profiles are excluded. Observing the end marker does not establish complete coverage. complete=false, executionAvailable=false, accountWrites=0 and coverage=unknown_bounded_observation are invariant. No inference from platform comment totals.
+
+Local Node 22.16.0: 14 new fake-driver tests plus 16 existing preview tests, 30/30 passed. The new tests substitute snapshots and a simulated scroll driver; they do not prove actual browser scrolling or actual DOM selector compatibility. Real hosted component verification of the prior preview patch is separate from this new bounded scanner. The exact new source and tests were hash-verified. Run `node --test tests/test_native_preview.cjs tests/test_native_scan.cjs`. Independent JS CI is checked against the final commit. Legacy Windows Python issue remains untouched.
