@@ -73,7 +73,7 @@ async function unseeBoundedScan(tab, request, host = {}) {
     });
     const reply=controls.find(inView);
     const leaves=all(root,'*').filter(e=>!e.children.length&&!e.closest(REC));
-    const busy=roots.some(e=>e.getAttribute('aria-busy')==='true')||all(root,'[aria-busy="true"], [role="progressbar"]').length>0||leaves.some(e=>/^(?:加载中|正在加载|加载更多中)[…。\.\s]*$/.test(text(e))&&(e.closest(ITEM+', .replyContainer')||inView(e)));
+    const busy=roots.some(e=>e.getAttribute('aria-busy')==='true')||all(root,'[aria-busy="true"], [role="progressbar"]').length>0||leaves.some(e=>/^(?:加载中|正在加载|加载更多中)[…。.\s]*$/.test(text(e))&&(e.closest(ITEM+', .replyContainer')||inView(e)));
     let scroll=null;
     if(scroller){const b=clip(scroller);const x=Math.floor((b.l+b.r)/2),y=Math.floor((b.t+b.d)/2);const hit=document.elementFromPoint(x,y);scroll={selector:selector(scroller),top:scroller.scrollTop,max:Math.max(0,scroller.scrollHeight-scroller.clientHeight),deltaY:Math.max(1,Math.floor(scroller.clientHeight*.7)),x,y,usable:b.r>b.l&&b.d>b.t&&!!hit&&scroller.contains(hit)};}
     return {href:location.href,authorUrls:[...authors],risk,rootValid:true,rows,busy,pendingReplies:controls.length,
