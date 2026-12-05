@@ -29,7 +29,7 @@ function harness({fails=false,coverage=scan}={}) {
     unseePrepareSelection;
   `,{
     unseeAgentPreflight:async()=>({viewerPinned:true}),
-    unseeCollectComments:async(_tab,r)=>{assert.equal(r.includeAuthor,false);return coverage;},
+    unseeCaptureCloudComments:async(tab,url)=>{assert.equal(tab.id,'work');assert.equal(url,target);return coverage;},
     commit:(p,permit)=>{assert.equal(permit.status,'confirm_intent_recorded');seen.push(p.profile);
       if(fails)throw Error('lost receipt');return {...p,status:'blocked_verified'};}
   });

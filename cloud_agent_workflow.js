@@ -1,4 +1,4 @@
-/* Agent cloud-browser entry point. Load alongside the existing scan, intent,
+/* Agent cloud-browser entry point. Load alongside the cloud comment capture, intent,
  * bridge, live-canary and batch-UI helpers. No code is injected into Douyin. */
 async function unseePrepareSelection(tabs, request) {
   const post = /^https:\/\/www\.douyin\.com\/(note|video)\/\d+$/;
@@ -24,8 +24,7 @@ async function unseePrepareSelection(tabs, request) {
   const protectProfiles=[...request.protectProfiles];
   const check=await unseeAgentPreflight(tabs.workTab,tabs.viewerTab,{target,viewerHandle});
   if (!check.viewerPinned) throw Error('verified_viewer_required');
-  const scan=await unseeCollectComments(tabs.workTab,{target,includeAuthor:false,
-    protectProfiles,scanDepth:'thorough'},tabs.workTab);
+  const scan=await unseeCaptureCloudComments(tabs.workTab,target);
   if (scan.rowsRemovedObserved!==false) throw Error('comment_scan_not_ready');
   const view=unseeBuildIntentPrompt(scan,{target,criteria,protectProfiles});
   let launched=false;
