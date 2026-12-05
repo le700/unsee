@@ -1,0 +1,21 @@
+name: Unsee native JS preview fixtures
+on:
+  push:
+    branches: [feat/cloud-native-js-preview]
+permissions:
+  contents: read
+jobs:
+  native-js:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Check pasteable source syntax
+        run: node --check cloud_native_preview.js
+      - name: Run offline fake-driver tests
+        run: node --test tests/test_native_preview.cjs
