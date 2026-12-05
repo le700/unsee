@@ -75,19 +75,34 @@ async function exactNavigation(page, url) {
   await page.goto(url, { waitUntil: 'domcontentloaded', timeout: 12000 });
   if (page.url() !== url) throw new Error('navigation_identity_mismatch');
 }
-async function verifyViewer(page, viewer) {
+async function verifyViewer(page, viewer, viewerHandle) {
   await page.goto(ORIGIN + '/user/self', { waitUntil: 'domcontentloaded', timeout: 12000 });
-  // Only accept a platform-produced canonical self-profile redirect. An unknown
-  // or nonredirecting layout needs independent validation, not an override.
+  if (viewerHandle !== undefined) {
+    if (!/^[\p{L}\p{N}_.-]{1,48}$/u.test(viewerHandle)) throw new Error('invalid_viewer_handle');
+    const info = '[data-e2e="user-info"]';
+    const readOwnHandle = async () => {
+      const row = page.locator(`${info} span`).filter({ hasText: /^\s*抖音号\s*[:：]\s*\S+\s*$/u });
+      await row.first().waitFor({ state: 'visible', timeout: 9000 });
+      if (await row.count() !== 1) throw new Error('viewer_handle_ambiguous');
+      return (await row.innerText()).match(/^\s*抖音号\s*[:：]\s*(\S+)\s*$/u)?.[1];
+    };
+    const ownRoute = () => page.url() === ORIGIN + '/user/self' || page.url() === viewer;
+    if (!ownRoute() || await readOwnHandle() !== viewerHandle || !ownRoute()) throw new Error('viewer_identity_mismatch');
+    // Bind the route used for self-exclusion to the independently pinned account.
+    await exactNavigation(page, viewer);
+    if (await readOwnHandle() !== viewerHandle || page.url() !== viewer) throw new Error('viewer_profile_handle_mismatch');
+    return;
+  }
+  // Preserve support for deployments where the platform redirects to the exact canonical URL.
   await page.waitForURL(viewer, { waitUntil: 'domcontentloaded', timeout: 9000 });
   if (page.url() !== viewer) throw new Error('viewer_identity_mismatch');
 }
 
-export async function runOnPage(page, request, { journal, viewer }) {
+export async function runOnPage(page, request, { journal, viewer, viewerHandle }) {
   if (!profile(viewer) || !workURL.test(request?.target ?? '') || !runID(request?.runId) || !['collect','execute','resume'].includes(request?.mode)) throw new Error('explicit_valid_request_required');
   if (!journal) throw new Error('durable_journal_required');
   // The same browser context and process-wide journal lock are held for the entire run.
-  await verifyViewer(page, viewer);
+  await verifyViewer(page, viewer, viewerHandle);
   if (request.mode !== 'resume') await exactNavigation(page, request.target);
   const tab = {
     playwright: {
@@ -129,13 +144,13 @@ if (isCLI) {
   try {
     const { values, positionals } = parseArgs({ allowPositionals:true, options:{
       state:{type:'string'}, target:{type:'string'}, viewer:{type:'string'}, run:{type:'string'},
-      'include-author':{type:'boolean'}, protect:{type:'string', multiple:true}, selection:{type:'string'}
+      'include-author':{type:'boolean'}, protect:{type:'string', multiple:true}, selection:{type:'string'}, 'viewer-handle':{type:'string'}
     }});
     const mode = positionals[0];
     if (positionals.length!==1 || !values.state || !profile(values.viewer) ||
         !['sign-in','collect','execute','resume'].includes(mode) ||
         mode!=='sign-in'&&(!workURL.test(values.target??'')||!runID(values.run))) {
-      throw new Error('usage: node cloud_native_host.mjs sign-in|collect|execute|resume --state DIR --viewer CANONICAL_PROFILE_URL [--target CANONICAL_POST_URL --run ID --include-author --protect PROFILE_URL --selection PATH]');
+      throw new Error('usage: node cloud_native_host.mjs sign-in|collect|execute|resume --state DIR --viewer CANONICAL_PROFILE_URL [--viewer-handle DOUYIN_ID --target CANONICAL_POST_URL --run ID --include-author --protect PROFILE_URL --selection PATH]');
     }
     const { chromium } = createRequire(import.meta.url)('playwright');
     const state = resolve(values.state);
@@ -148,12 +163,15 @@ if (isCLI) {
       const page = context.pages()[0] ?? await context.newPage();
       if (mode === 'sign-in') {
         await page.goto(ORIGIN + '/user/self', { waitUntil:'domcontentloaded' });
-        await page.waitForURL(values.viewer, { timeout:180000 });
+        if (values['viewer-handle'] !== undefined) {
+          await page.locator('[data-e2e="user-info"] span').filter({hasText:/^\s*抖音号\s*[:：]\s*\S+\s*$/u}).first().waitFor({timeout:180000});
+          await verifyViewer(page, values.viewer, values['viewer-handle']);
+        } else await page.waitForURL(values.viewer, { timeout:180000 });
         console.log('Dedicated browser signed in; no account changes made.');
       } else {
         const data = await runOnPage(page, { mode, target:values.target, runId:values.run,
           includeAuthor:values['include-author']===true, protectProfiles:values.protect??[],
-          ...(values.selection?{selection:JSON.parse(readFileSync(resolve(values.selection),'utf8'))}: {}) }, { journal, viewer:values.viewer });
+          ...(values.selection?{selection:JSON.parse(readFileSync(resolve(values.selection),'utf8'))}: {}) }, { journal, viewer:values.viewer, viewerHandle:values['viewer-handle'] });
         console.log(JSON.stringify(data,null,2));
         if (data.stopReason !== (mode==='collect'?'observed_end_marker':'frozen_roster_finished')) process.exitCode=2;
       }
