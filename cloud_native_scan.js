@@ -16,7 +16,7 @@ async function unseeBoundedScan(tab, request, host = {}) {
   const seen = new Set(initial.commentCandidates || []), seenAll = new Set(), rowIdentities = new Map();
   const author = initial.author;
   const protectedSet = new Set((request.protectProfiles || []).map(profile));
-  let samples = 0, replyClicks = 0, scrolls = 0, removed = 0, additions = 0;
+  let samples = 0, replyClicks = 0, scrolls = 0, removed = 0, additions = 0, scrollResets = 0;
   let unresolved = initial.unresolvedRowsMax || 0, endObserved = initial.endMarkerObserved, last = null;
   let identityValid = !!author, baselineRows = 0, previousKeys = null;
   const events = [];
@@ -26,7 +26,7 @@ async function unseeBoundedScan(tab, request, host = {}) {
     author:identityValid ? author : null, authorCandidate:identityValid ? initial.authorCandidate : null,
     authorStatus:identityValid ? initial.authorStatus : 'unknown', commentCandidates:identityValid ? [...seen] : [],
     initialObservedUnique:initial.observedUnique, observedUnique:samples ? seenAll.size : initial.observedUnique, observedCommentCandidates:seen.size, unresolvedRowsMax:unresolved, rowsRemovedObserved:initial.rowsRemovedObserved || removed > 0,
-    baselineRows, addedRowObservations:additions, removedRowObservations:removed, endMarkerObserved:endObserved,
+    baselineRows, addedRowObservations:additions, removedRowObservations:removed, scrollResetsObserved:scrollResets, endMarkerObserved:endObserved,
     pendingReplyControls:last ? last.pendingReplies : initial.pendingReplyControls, activeLoadingNow:last ? !!last.busy : initial.activeLoadingNow, lastScrollTop:last?.scroll?.top ?? null,
     events, limits:{budgetMs,maxActions,maxSamples,pollsPerAction}});
   if (initial.scanStatus !== 'observed_loaded' || !author) return finish(initial.stopReason || 'initial_preview_incomplete');
@@ -49,7 +49,8 @@ async function unseeBoundedScan(tab, request, host = {}) {
     for(const e of all(document,AUTHOR)) if(!e.closest(ROOT+', '+ITEM+', '+REC)) for(const a of [e.closest('a[href]'),...all(e,'a[href]')]) if(visible(a)&&a.pathname.startsWith('/user/')) authors.add(a.href);
     const risk=all(document,'[role="alert"], [role="dialog"], [role="status"], dialog, .modal-pannel').some(e=>/验证码|安全验证|操作频繁|操作受限|请先登录|登录后操作/.test(text(e)));
     if(!root)return {href:location.href,authorUrls:[...authors],risk,rootValid:false};
-    const rows=rowsOf(root).map(row=>{
+    const rowElements=rowsOf(root);
+    const rows=rowElements.map(row=>{
       const links=all(row,'a[href]').filter(a=>a.closest(ITEM)===row&&a.pathname.startsWith('/user/'));
       const names=all(row,'[data-e2e="comment-username"], [data-e2e="comment-user-name"], .comment-username').filter(e=>e.closest(ITEM)===row);
       const named=links.filter(a=>names.some(n=>a.contains(n)||n.contains(a)));
@@ -59,6 +60,14 @@ async function unseeBoundedScan(tab, request, host = {}) {
       const id=row.getAttribute('data-comment-id')||row.getAttribute('data-cid');
       return {urls,id,key:id||JSON.stringify([urls,own])};
     });
+    // Relate reply rows to the nearest replyContainer's owning comment.
+    // The owner is matched by row key, never by the position of a different row.
+    const byElement=new Map(rowElements.map((el,i)=>[el,rows[i]]));
+    for(let i=0;i<rowElements.length;i++){
+      const el=rowElements[i], container=el.parentElement?.closest('.replyContainer');
+      const owner=container?.closest(ITEM);
+      if(owner&&owner!==el&&byElement.has(owner))rows[i].branchOwnerKey=byElement.get(owner).key;
+    }
     let scroller=null;
     for(let e=root;e&&e!==document.body&&e!==document.documentElement;e=e.parentElement){
       if(roots.includes(e) && e.clientHeight>0 && e.scrollHeight>e.clientHeight+1 && /^(auto|scroll|overlay)$/.test(getComputedStyle(e).overflowY)){scroller=e;break;}
@@ -72,12 +81,13 @@ async function unseeBoundedScan(tab, request, host = {}) {
       return /^(?:展开\s*(?:\d+\s*条)?\s*(?:回复|评论)|查看更多回复|查看\s*\d+\s*条回复|展开更多回复)$/.test(label);
     });
     const reply=controls.find(inView);
+    const replyOwnerKey=reply?byElement.get(reply.closest(ITEM))?.key??null:null;
     const leaves=all(root,'*').filter(e=>!e.children.length&&!e.closest(REC));
     const busy=roots.some(e=>e.getAttribute('aria-busy')==='true')||all(root,'[aria-busy="true"], [role="progressbar"]').length>0||leaves.some(e=>/^(?:加载中|正在加载|加载更多中)[…。.\s]*$/.test(text(e))&&(e.closest(ITEM+', .replyContainer')||inView(e)));
     let scroll=null;
     if(scroller){const b=clip(scroller);const x=Math.floor((b.l+b.r)/2),y=Math.floor((b.t+b.d)/2);const hit=document.elementFromPoint(x,y);scroll={selector:selector(scroller),top:scroller.scrollTop,max:Math.max(0,scroller.scrollHeight-scroller.clientHeight),deltaY:Math.max(1,Math.floor(scroller.clientHeight*.7)),x,y,usable:b.r>b.l&&b.d>b.t&&!!hit&&scroller.contains(hit)};}
     return {href:location.href,authorUrls:[...authors],risk,rootValid:true,rows,busy,pendingReplies:controls.length,
-      replySelector:reply?selector(reply)+':text-is('+JSON.stringify(text(reply))+'):visible':null,
+      replySelector:reply?selector(reply)+':text-is('+JSON.stringify(text(reply))+'):visible':null,replyOwnerKey,
       endMarker:leaves.some(e=>text(e)==='暂时没有更多评论'),scroll};
   });
   const canonicalPost = raw => {try{const u=new URL(raw);return u.origin===origin&&!u.username&&!u.password?origin+u.pathname.replace(/\/$/,''):null;}catch(_){return null;}};
@@ -93,38 +103,55 @@ async function unseeBoundedScan(tab, request, host = {}) {
     const ids=new Set(s.authorUrls.map(profile));
     if(ids.size!==1||!ids.has(author)){identityValid=false;return 'author_conflict';}
     if(!s.rootValid||!Array.isArray(s.rows))return 'comment_list_unavailable_or_ambiguous';
-    const keys=[];let bad=0;
-    for(const row of s.rows){const ids=new Set(Array.isArray(row?.urls)?row.urls.map(profile):[]);if(ids.size!==1||ids.has(null)){bad++;continue;}const p=[...ids][0];if(row.id){if(rowIdentities.has(row.id)&&rowIdentities.get(row.id)!==p){identityValid=false;return 'comment_identity_conflict';}rowIdentities.set(row.id,p);}seenAll.add(p);keys.push(JSON.stringify([p,row.key]));if(p!==author&&!protectedSet.has(p))seen.add(p);}
+    const keys=[], owners=[], branches=new Map();let bad=0;
+    for(const row of s.rows){const ids=new Set(Array.isArray(row?.urls)?row.urls.map(profile):[]);if(ids.size!==1||ids.has(null)){bad++;continue;}const p=[...ids][0];if(row.id){if(rowIdentities.has(row.id)&&rowIdentities.get(row.id)!==p){identityValid=false;return 'comment_identity_conflict';}rowIdentities.set(row.id,p);}seenAll.add(p);const k=JSON.stringify([p,row.key]);keys.push(k);owners.push(row.key);
+      if(typeof row.branchOwnerKey==='string'){
+        if(!branches.has(row.branchOwnerKey))branches.set(row.branchOwnerKey,[]);
+        branches.get(row.branchOwnerKey).push(k);
+      }
+      if(p!==author&&!protectedSet.has(p))seen.add(p);}
     unresolved=Math.max(unresolved,bad);endObserved ||= s.endMarker===true;
     const current=counts(keys);
     if(previousKeys){additions+=diff(current,previousKeys);removed+=diff(previousKeys,current);}else baselineRows=keys.length;
-    previousKeys=current;last={...s,keys:current};
+    if(last?.scroll&&s.scroll&&last.scroll.selector===s.scroll.selector&&s.scroll.top<last.scroll.top-0.5)scrollResets++;
+    previousKeys=current;last={...s,keys:current,owners:counts(owners),branches:new Map([...branches].map(([k,v])=>[k,counts(v)]))};
     if(bad)return 'unresolved_comment_rows';
     return null;
   }
   const wait=()=>new Promise(resolve=>setTimeout(resolve,200));
+  const branchAdded=(before,after,owner)=>diff(after.branches.get(owner)||new Map(),before.branches.get(owner)||new Map());
   async function settle(before,action){
-    let stable=0,signature=null,progress=false;
+    let stable=0,signature=null,ownerUnconfirmed=false;
+    const resetsBefore=scrollResets, owner=before.replyOwnerKey;
     for(let i=0;i<pollsPerAction;i++){
       if(!remaining())return 'scan_budget_exhausted';
       await wait();const stop=await sample();if(stop)return stop;
       const rowProgress=diff(last.keys,before.keys)>0;
-      const moved=action==='scroll'&&last.scroll&&before.scroll&&last.scroll.selector===before.scroll.selector&&last.scroll.top>before.scroll.top+0.5;
-      progress ||= rowProgress||!!moved;
-      const sig=JSON.stringify([[...last.keys],last.busy,last.pendingReplies,last.endMarker,last.scroll?.top,last.scroll?.max]);
+      const sameScroll=last.scroll&&before.scroll&&last.scroll.selector===before.scroll.selector;
+      const moved=sameScroll&&last.scroll.top>before.scroll.top+0.5;
+      ownerUnconfirmed=action==='reply'&&last.owners.get(owner)!==1;
+      // A reset is not itself success or failure. Require settled independent
+      // evidence (new rows or forward motion). Reply success must be local to
+      // the clicked owner's branch, even when the total row count is unchanged.
+      const progress=action==='initial'||(action==='reply'&&!ownerUnconfirmed&&branchAdded(before,last,owner)>0)||
+        (action==='scroll'&&(rowProgress||moved));
+      const sig=JSON.stringify([[...last.keys],[...last.branches].map(([k,v])=>[k,[...v]]),last.busy,last.pendingReplies,last.endMarker,last.scroll?.top,last.scroll?.max]);
       stable=!last.busy&&sig===signature?stable+1:0;signature=sig;
-      if(stable>=2&&(action==='initial'||progress))return null;
+      if(stable>=2&&progress)return null;
     }
-    return last?.busy?'loading_unsettled':action==='initial'?'initial_sample_unsettled':action+'_no_progress';
+    if(last?.busy)return 'loading_unsettled';
+    if(action==='reply'&&ownerUnconfirmed)return 'reply_owner_unconfirmed';
+    if(action==='scroll'&&scrollResets>resetsBefore)return 'scroll_reset_without_confirmed_progress';
+    return action==='initial'?'initial_sample_unsettled':action+'_no_progress';
   }
   let stop=await sample();if(stop)return finish(stop);
   stop=await settle(last,'initial');if(stop)return finish(stop);
   while(remaining()&&replyClicks+scrolls<maxActions){
     // Revalidate after every wait and before deciding a UI action.
     if(last.busy)return finish('loading_unsettled');
-    const before=last, beforeSeen=seen.size, beforeAdded=additions,beforeRemoved=removed;
+    const before=last, beforeSeen=seen.size, beforeAdded=additions,beforeRemoved=removed,beforeResets=scrollResets;
     let action;
-    if(last.replySelector){action='reply';try{await pw.locator(last.replySelector).click();replyClicks++;}catch(_){return finish('reply_click_failed');}}
+    if(last.replySelector){if(typeof last.replyOwnerKey!=='string'||last.owners.get(last.replyOwnerKey)!==1)return finish('reply_owner_unconfirmed');action='reply';try{await pw.locator(last.replySelector).click();replyClicks++;}catch(_){return finish('reply_click_failed');}}
     else if(last.scroll&&last.scroll.top<last.scroll.max-1){
       if(typeof host.scrollList!=='function')return finish('scroll_capability_unavailable');
       if(!last.scroll.usable)return finish('scroll_target_not_visible');
@@ -134,8 +161,20 @@ async function unseeBoundedScan(tab, request, host = {}) {
       return finish(last.endMarker?'observed_end_marker':'bottom_without_end_marker',last.endMarker?'observed_end':'incomplete');
     }
     stop=await settle(before,action);
-    events.push({action,newCandidates:seen.size-beforeSeen,addedRows:additions-beforeAdded,removedRows:removed-beforeRemoved,scrollTopBefore:before.scroll?.top??null,scrollTopAfter:last?.scroll?.top??null,stopReason:stop});
+    events.push({action,newCandidates:seen.size-beforeSeen,addedRows:additions-beforeAdded,removedRows:removed-beforeRemoved,branchAddedRows:action==='reply'&&last?.owners.get(before.replyOwnerKey)===1?branchAdded(before,last,before.replyOwnerKey):null,scrollResets:scrollResets-beforeResets,scrollTopBefore:before.scroll?.top??null,scrollTopAfter:last?.scroll?.top??null,stopReason:stop});
     if(stop)return finish(stop);
   }
   return finish('scan_budget_exhausted');
+}
+
+/* Bind only the CUA Tab object supplied by the host, using its confirmed
+ * scroll([x,y], "down", 0.65) method. The default is the same Tab object;
+ * pass a separately exposed CUA handle explicitly if the host uses one.
+ */
+async function unseeCuaScan(tab, request, cuaTab = tab) {
+  const scrollList = typeof cuaTab?.scroll === 'function' ? async spec => {
+    if (!spec.usable || !Number.isInteger(spec.x) || !Number.isInteger(spec.y)) throw new Error('invalid_scroll_point');
+    await cuaTab.scroll([spec.x, spec.y], 'down', 0.65);
+  } : undefined;
+  return unseeBoundedScan(tab, request, {scrollList});
 }
