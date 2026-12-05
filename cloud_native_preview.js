@@ -26,7 +26,8 @@ async function unseePreview(tab, request) {
   const pw = tab.playwright;
   const seen = new Set();
   let author = null, unresolved = 0, uiClicks = 0, sampleCount = 0, last = null;
-  let signature = null, stable = 0, rowsRemoved = false, previousRows = [];
+  let signature = null, stable = 0, rowsRemoved = false, previousRows = [], listSeen = false;
+  let commentOpenMethod = null;
   // DOM reads only. No click(), scroll mutation, fetch(), storage or session access here.
   const snapshot = () => pw.evaluate(() => {
     const ITEM = '[data-e2e="comment-item"], .comment-item';
@@ -47,11 +48,36 @@ async function unseePreview(tab, request) {
       const innermost = candidates.filter(e => !candidates.some(other => other !== e && e.contains(other)));
       if (equivalent && innermost.length === 1) root = innermost[0];
     }
-    const authors = new Set();
+    const authors = new Set(), authorNodes = [];
     for (const e of all(document, AUTHOR)) {
       if (e.closest(ROOT + ', ' + ITEM + ', ' + RECOMMEND)) continue;
       for (const a of [e.closest('a[href]'), ...all(e, 'a[href]')]) {
-        if (visible(a) && a.href && a.pathname.startsWith('/user/')) authors.add(a.href);
+        if (visible(a) && a.href && a.pathname.startsWith('/user/')) { authors.add(a.href); authorNodes.push(a); }
+      }
+    }
+    // On notes, do not guess from the feed icon. A recognized detail region
+    // must contain the author and exactly one exact comment-count control.
+    const note = /^\/note\//.test(new URL(location.href).pathname);
+    let noteOpenerCount = 0, noteOpenerSelector = null, noteDetailConfirmed = false;
+    if (note && !roots.length && authorNodes.length) {
+      const DETAIL = '[data-e2e="note-detail"], [data-e2e="note-detail-container"], [data-e2e="video-detail"], [data-e2e="feed-active-video"], main, [role="main"]';
+      const excluded = ROOT + ', ' + ITEM + ', ' + RECOMMEND + ', nav, aside, footer, [role="navigation"], [role="dialog"]';
+      const details = all(document, DETAIL).filter(e => !e.closest(excluded) && authorNodes.every(a => e.contains(a)));
+      const inner = details.filter(e => !details.some(other => other !== e && e.contains(other)));
+      if (inner.length === 1) {
+        noteDetailConfirmed = true;
+        const scope = inner[0];
+        const exactCount = e => /^评论(?:\([0-9]+\)|（[0-9]+）)$/.test(text(e));
+        const matches = all(scope, '*').filter(e => !e.closest(excluded) && !e.closest('a[href]') && exactCount(e));
+        const smallest = matches.filter(e => !matches.some(other => other !== e && e.contains(other)));
+        noteOpenerCount = smallest.length;
+        if (smallest.length === 1) {
+          const el = smallest[0], parts = [];
+          for (let e = el; e && e !== document.documentElement; e = e.parentElement) {
+            parts.unshift('*:nth-child(' + (Array.from(e.parentElement.children).indexOf(e) + 1) + ')');
+          }
+          noteOpenerSelector = 'html > ' + parts.join(' > ') + ':text-is(' + JSON.stringify(text(el)) + '):visible';
+        }
       }
     }
     const rows = root ? rowsOf(root).map(row => {
@@ -66,21 +92,42 @@ async function unseePreview(tab, request) {
     }) : [];
     const leaves = root ? all(root, '*').filter(e => !e.children.length) : [];
     const controls = root ? all(root, 'button, [role="button"]').filter(e => /^(?:展开\s*(?:\d+\s*条)?\s*(?:回复|评论)|展开更多|查看更多回复|查看\s*\d+\s*条回复|展开更多回复)$/.test(text(e)) && e.closest(ITEM) && root.contains(e.closest(ITEM)) && (!e.closest(RECOMMEND) || !root.contains(e.closest(RECOMMEND))) && (text(e) !== '展开更多' || (e.tagName === 'BUTTON' && e.closest('.replyContainer') && e.closest('.replyContainer').closest(ITEM) === e.closest(ITEM)))) : [];
-    const busy = !!root && (root.getAttribute('aria-busy') === 'true' || all(root, '[aria-busy="true"], [role="progressbar"]').length > 0 || leaves.some(e => /^(?:加载中|正在加载|加载更多中)[…。.\s]*$/.test(text(e))));
+    // A plain tail label clipped below the scrollable list is not evidence
+    // that the currently loaded sample is busy. Explicit busy/progress and
+    // loading inside a comment/reply remain blocking, wherever positioned.
+    const loadingLabels = leaves.filter(e => /^(?:加载中|正在加载|加载更多中)[…。\.\s]*$/.test(text(e)));
+    let offscreenLoadingMarkers = 0, activeLoadingMarkers = 0;
+    for (const e of loadingLabels) {
+      let clippedBelow = false;
+      if (!e.closest(ITEM + ', .replyContainer')) {
+        const box = e.getBoundingClientRect();
+        for (let list = root; list && list !== document.body; list = list.parentElement) {
+          if (list.contains(e) && list.clientHeight > 0 && list.scrollHeight > list.clientHeight + 1 && /^(auto|scroll|overlay|hidden)$/.test(getComputedStyle(list).overflowY)) {
+            const view = list.getBoundingClientRect();
+            if (box.height > 0 && box.top >= view.top + list.clientTop + list.clientHeight) clippedBelow = true;
+          }
+        }
+      }
+      if (clippedBelow) offscreenLoadingMarkers++; else activeLoadingMarkers++;
+    }
+    const busy = !!root && (roots.some(e => e.getAttribute('aria-busy') === 'true') || all(root, '[aria-busy="true"], [role="progressbar"]').length > 0 || activeLoadingMarkers > 0);
     const risk = all(document, '[role="alert"], [role="dialog"], [role="status"], dialog, .modal-pannel').some(e => /验证码|安全验证|操作频繁|操作受限|请先登录|登录后操作/.test(text(e)));
     return {href: location.href, rootCount: roots.length, ambiguousRoot: candidates.length > 0 && !root, authorUrls: [...authors], rows,
       openers: all(document, '[data-e2e="feed-comment-icon"]').length,
+      noteDetailConfirmed, noteOpenerCount, noteOpenerSelector, offscreenLoadingMarkers, activeLoadingMarkers,
       busy, pendingReplies: controls.length, endMarker: leaves.some(e => text(e) === '暂时没有更多评论'), risk};
   });
   const finish = (reason, status = 'incomplete') => {
     const candidates = author ? [...seen].filter(v => v !== author && !protectedProfiles.has(v)) : [];
     return {target, includeAuthor, mode: 'read_only_preview', scanStatus: status, stopReason: reason,
       coverage: 'unknown_loaded_sample_only', complete: false, executionAvailable: false, accountWrites: 0,
-      uiClicks, sampleCount, observedUnique: seen.size, unresolvedRowsMax: unresolved, rowsRemovedObserved: rowsRemoved,
+      uiClicks, commentOpenMethod, sampleCount, observedUnique: seen.size, unresolvedRowsMax: unresolved, rowsRemovedObserved: rowsRemoved,
       author, authorStatus: !author ? 'unknown' : protectedProfiles.has(author) ? 'protected' : includeAuthor ? 'deferred_coverage_unknown' : 'excluded',
       authorCandidate: author && includeAuthor && !protectedProfiles.has(author) ? author : null,
       authorWouldBeLast: includeAuthor, protectedSkipped: [...seen].filter(v => protectedProfiles.has(v) || (!includeAuthor && v === author)).length,
       commentCandidates: candidates, pendingReplyControls: last ? last.pendingReplies : null,
+      offscreenLoadingMarkers: last ? last.offscreenLoadingMarkers ?? null : null, activeLoadingMarkers: last ? last.activeLoadingMarkers ?? null : null,
+      activeLoadingNow: !!(last && last.busy),
       endMarkerObserved: !!(last && last.endMarker), automaticPagination: false, automaticScrolling: false};
   };
   // The host must already be on the requested post. Never navigate or guess a short URL.
@@ -100,11 +147,21 @@ async function unseePreview(tab, request) {
     if (ids.size === 1) author = [...ids][0];
     else if (author) { author = null; return finish('author_disappeared'); }
     last = s;
-    if (s.rootCount === 0 && uiClicks === 0) {
-      if (s.openers !== 1) return finish('comment_opener_not_unique');
+    if (s.rootCount > 0) listSeen = true;
+    if (s.rootCount === 0 && uiClicks === 0 && !listSeen) {
+      let opener;
+      if (target.startsWith(ORIGIN + '/note/')) {
+        if (!author || !s.noteDetailConfirmed) return finish('note_detail_not_confirmed');
+        if (s.noteOpenerCount !== 1 || typeof s.noteOpenerSelector !== 'string') return finish('comment_opener_not_unique');
+        opener = s.noteOpenerSelector;
+      } else {
+        if (s.openers !== 1) return finish('comment_opener_not_unique');
+        opener = '[data-e2e="feed-comment-icon"]:visible';
+      }
       try {
-        await pw.locator('[data-e2e="feed-comment-icon"]:visible').click();
+        await pw.locator(opener).click();
         uiClicks++;
+        commentOpenMethod = target.startsWith(ORIGIN + '/note/') ? 'note_exact_count' : 'video_feed_icon';
       } catch (_) { return finish('comment_open_failed'); }
       stable = 0; signature = null;
     } else {
