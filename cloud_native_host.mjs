@@ -63,12 +63,12 @@ export function openJournal(directory, viewer) {
   }
 }
 
-function productionExecutor() {
+function productionFunction(kind) {
   // Read only the versioned local source shipped with this program.
   const source = ['preview', 'scan', 'execute']
     .map(name => readFileSync(join(here,`cloud_native_${name}.js`), 'utf8')).join('\n');
   const sandbox = createContext({ URL, setTimeout });
-  return runInContext(source + '\nunseeRun;', sandbox, { filename: 'unsee-versioned-executor.js', timeout: 3000 });
+  return runInContext(source + (kind==='collect'?'\nunseeCollectComments;':'\nunseeRun;'), sandbox, { filename: 'unsee-versioned-executor.js', timeout: 3000 });
 }
 
 async function exactNavigation(page, url) {
@@ -84,11 +84,11 @@ async function verifyViewer(page, viewer) {
 }
 
 export async function runOnPage(page, request, { journal, viewer }) {
-  if (!profile(viewer) || !workURL.test(request?.target ?? '') || !runID(request?.runId) || !['execute','resume'].includes(request?.mode)) throw new Error('explicit_valid_request_required');
+  if (!profile(viewer) || !workURL.test(request?.target ?? '') || !runID(request?.runId) || !['collect','execute','resume'].includes(request?.mode)) throw new Error('explicit_valid_request_required');
   if (!journal) throw new Error('durable_journal_required');
   // The same browser context and process-wide journal lock are held for the entire run.
   await verifyViewer(page, viewer);
-  if (request.mode === 'execute') await exactNavigation(page, request.target);
+  if (request.mode !== 'resume') await exactNavigation(page, request.target);
   const tab = {
     playwright: {
       evaluate: (...a) => page.evaluate(...a),
@@ -106,7 +106,12 @@ export async function runOnPage(page, request, { journal, viewer }) {
     },
     url: () => page.url()
   };
-  const result = await productionExecutor()(tab, request, {
+  if(request.mode==='collect'){
+    const {target,includeAuthor=false,protectProfiles=[]}=request;
+    const result=await productionFunction('collect')(tab,{target,includeAuthor,protectProfiles});
+    return JSON.parse(JSON.stringify(result));
+  }
+  const result = await productionFunction('execute')(tab, request, {
     journal,
     async navigateProfile(u) {
       if (!profile(u) || u === viewer) throw new Error('unsafe_or_self_profile');
@@ -124,13 +129,13 @@ if (isCLI) {
   try {
     const { values, positionals } = parseArgs({ allowPositionals:true, options:{
       state:{type:'string'}, target:{type:'string'}, viewer:{type:'string'}, run:{type:'string'},
-      'include-author':{type:'boolean'}, protect:{type:'string', multiple:true}
+      'include-author':{type:'boolean'}, protect:{type:'string', multiple:true}, selection:{type:'string'}
     }});
     const mode = positionals[0];
     if (positionals.length!==1 || !values.state || !profile(values.viewer) ||
-        !['sign-in','execute','resume'].includes(mode) ||
+        !['sign-in','collect','execute','resume'].includes(mode) ||
         mode!=='sign-in'&&(!workURL.test(values.target??'')||!runID(values.run))) {
-      throw new Error('usage: node cloud_native_host.mjs sign-in|execute|resume --state DIR --viewer CANONICAL_PROFILE_URL [--target CANONICAL_POST_URL --run ID --include-author --protect PROFILE_URL]');
+      throw new Error('usage: node cloud_native_host.mjs sign-in|collect|execute|resume --state DIR --viewer CANONICAL_PROFILE_URL [--target CANONICAL_POST_URL --run ID --include-author --protect PROFILE_URL --selection PATH]');
     }
     const { chromium } = createRequire(import.meta.url)('playwright');
     const state = resolve(values.state);
@@ -147,9 +152,10 @@ if (isCLI) {
         console.log('Dedicated browser signed in; no account changes made.');
       } else {
         const data = await runOnPage(page, { mode, target:values.target, runId:values.run,
-          includeAuthor:values['include-author']===true, protectProfiles:values.protect??[] }, { journal, viewer:values.viewer });
+          includeAuthor:values['include-author']===true, protectProfiles:values.protect??[],
+          ...(values.selection?{selection:JSON.parse(readFileSync(resolve(values.selection),'utf8'))}: {}) }, { journal, viewer:values.viewer });
         console.log(JSON.stringify(data,null,2));
-        if (data.stopReason !== 'frozen_roster_finished') process.exitCode=2;
+        if (data.stopReason !== (mode==='collect'?'observed_end_marker':'frozen_roster_finished')) process.exitCode=2;
       }
     } finally { try { await context?.close(); } finally { journal.close(); } }
   } catch (error) { console.error(error?.message); process.exitCode=1; }
