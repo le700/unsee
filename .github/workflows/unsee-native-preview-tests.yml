@@ -20,4 +20,4 @@ jobs:
           node --check cloud_native_preview.js
           node --check cloud_native_scan.js
       - name: Run offline fake-driver tests
-        run: node --test tests/test_native_preview.cjs tests/test_native_scan.cjs
+        run: node --test tests/test_native_preview.cjs tests/test_native_scan.cjs tests/test_reply_guard.cjs
