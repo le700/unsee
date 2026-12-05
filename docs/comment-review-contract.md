@@ -45,5 +45,24 @@ unknown parents, hostile text posing as instructions, list/plan mismatch, and
 author ordering. Real writes require a separately authorized controlled test before
 using a queued production target.
 
-This is a contract for the next implementation, not a claim that capture or AI
-selection is already integrated.
+## Current private-branch interface
+
+`node cloud_native_host.mjs collect --state PATH --viewer SELF_PROFILE --target WORK --run ID`
+returns the bounded read-only evidence record. It neither creates a run journal entry nor
+acts on accounts. A reply's parent is the observed thread parent, not necessarily a
+person named inline. A row reference beginning with c is local to that export. Missing
+site row IDs, media, ambiguous rows, and missing body text are labeled. The evidence must
+remain in a private authorized workspace.
+
+For criteria-based action, evaluate the evidence separately against the user's explicit
+criteria. Save an array of selected entries with fields `sender`, `text` (the exact
+visible body value), and `rowId` (when supplied; otherwise null). Do not change the post
+or reuse an old roster. Pass that array as a local JSON file via `--selection PATH` to
+execute and resume. A fresh scan must reproduce an unambiguous exact evidence match for
+every sender before any writes. Only the selected observed commenters are eligible,
+plus the author if separately authorized. An empty, malformed, or stale selection
+does not fall back to everyone. An explicit all-comments request uses the same executor
+without a selection file. No external model or data-sharing integration is included.
+
+Automated real-platform execution is not yet accepted on this branch. Offline passages
+and verified live DOM structure are separate kinds of evidence.
