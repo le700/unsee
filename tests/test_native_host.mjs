@@ -50,7 +50,7 @@ async function fixture(browser, t, {withholdReadback=false,wrongViewer=false}={}
     const url=new URL(route.request().url());
     if (url.origin!==origin) return deny(route,url);
     if (url.pathname==='/favicon.ico' && route.request().method()==='GET') return route.fulfill({status:204});
-    if (url.pathname==='/user/self')return route.fulfill({status:302,headers:{location:wrongViewer?u('fixture-wrong'):viewer}});
+    if (url.pathname==='/user/self')return route.fulfill({contentType:'text/html; charset=UTF-8',body:base+'<script>addEventListener("load",()=>setTimeout(()=>location.replace('+JSON.stringify(wrongViewer?u('fixture-wrong'):viewer)+'),50));</script>'});
     if (url.href===target) return route.fulfill({contentType:'text/html; charset=UTF-8',body:base+
       '<main><div data-e2e="user-info"><a href="'+author+'">Author</a></div><div data-e2e="comment-list"><div data-e2e="comment-item" data-comment-id="1"><a href="'+a+'">A</a><button id=reply>展开1条回复</button><div class="replyContainer" id=branch></div></div><div data-e2e="comment-item" data-comment-id="2"><a href="'+b+'">B</a></div><p>暂时没有更多评论</p></div></main><script>reply.onclick=()=>{branch.innerHTML='+JSON.stringify('<div data-e2e="comment-item" data-comment-id="3"><a href="'+c+'">C</a></div>')+';reply.remove();}</script>'});
     if (![viewer,author,a,b,c,u('fixture-wrong')].includes(url.href))return deny(route,url);
