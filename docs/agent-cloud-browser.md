@@ -40,3 +40,31 @@ the versioned JS helpers into that browser tool, not into Douyin's page. Keep
 the journal outside of the browser, private to the user. Do not share comment
 corpora or run receipts with an external service. These steps do not imply
 permission to batch or to modify the site, the account or the Agent configuration.
+
+## Batch orchestration
+
+- Read with `unseeCollectComments` through the live work tab. For longer
+  threads, use `scanDepth: 'thorough'`. A bounded run or count mismatch is
+  reported to the Agent, not silently treated as all comments.
+- For natural-language criteria, use `unseeBuildIntentPrompt` with the Agent's
+  own model; pass its validated comment-reference response to `resolve`.
+  Explicit "all" bypasses the model. Author inclusion is a separate explicit
+  choice. No model result can change either setting.
+- `cloud_agent_batch.mjs STATE VIEWER_HANDLE freeze RUN_ID` takes
+  `{"request":{...},"scan":{...}}` on stdin. Request fields are `runId`,
+  `target`, `viewerHandle`, `mode` ("all" or "selected"), `includeAuthor`,
+  `protectProfiles` (array), and `selection` only in selected mode.
+- Use `cloud_agent_batch_ui.js` for local Agent-host callbacks: use a dedicated
+  reusable profile tab in the existing cloud browser, separate from work and
+  own-account tabs. Call `next`, open the one recorded profile, `arm` exactly
+  once before confirming, then `finish` from positive readback. Recover an
+  uncertain result by reading the same profile only. A pending/unknown entry
+  prevents the executor reaching the next account, including the author.
+- `stop` blocks sending and continuation. Do not use a new run ID to retry a
+  stopped or uncertain account. Report verified, already blocked, unverified,
+  skipped self, and not processed separately.
+
+No real batch write has been accepted yet. The real single-account canary
+passed. Read-only fixture inspection has observed the actual arrow between
+the speaker and reply recipient. It also saw an end marker before evidence
+matched the advertised comment count; this must not be used as a full batch.
