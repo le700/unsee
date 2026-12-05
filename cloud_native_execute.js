@@ -56,9 +56,9 @@ async function unseeRun(tab, request, host = {}) {
       let more=null,block=null,confirm=null,blocked=false,identity=[];
       if(root){
         identity=all(root,'a[data-e2e="user-profile-link"][href],a[data-e2e="profile-self-link"][href]').map(e=>e.href);
-        const status=all(document,'[data-e2e="user-block-status"],[data-e2e="block-status"],[role="status"],[role="alert"]').filter(e=>!e.closest(excluded)&&!e.closest('[role="dialog"],dialog,.modal-pannel'));
-        const leaves=all(root,'*').filter(e=>!e.children.length&&!e.closest(excluded)&&!e.closest('[role="dialog"],dialog,.modal-pannel'));
-        blocked=[...status,...leaves].some(e=>/^你已经拉黑对方[，,]\s*无法查看其作品[！!。]?$/.test(text(e)));
+        // Do not interpret a nickname, biography or arbitrary user text as success.
+        const status=all(document,'[data-e2e="user-block-status"],[data-e2e="block-status"],[role="status"],[role="alert"]').filter(e=>!e.closest(excluded)&&!e.closest('[role="dialog"],dialog,.modal-pannel')&&(root.contains(e)||e.matches('[data-e2e="user-block-status"],[data-e2e="block-status"]')));
+        blocked=status.some(e=>/^你已经拉黑对方[，,]\s*无法查看其作品[！!。]?$/.test(text(e)));
         const buttons=all(root,ctl).filter(e=>!e.closest(excluded)&&!e.closest('[role="dialog"],dialog,.modal-pannel'));
         let m=buttons.filter(e=>/^(更多|更多操作|更多设置|…|⋯|\.\.\.)$/.test(text(e))||/^(更多|更多操作|更多设置)$/.test(e.getAttribute('aria-label')||e.getAttribute('title')||'')||e.matches('[data-e2e="user-more"],[data-e2e="profile-more"],[data-e2e="user-more-button"],[data-e2e="user-action-more"]'));
         if(!m.length)m=buttons.filter(dot);
