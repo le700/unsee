@@ -112,6 +112,21 @@ async function unseePreview(tab, request) {
       }
       const single = one(identities(links));
       if (single) return result(single);
+      // This native nested-reply layout uses two title links separated by
+      // a right-pointing reply icon. A visible avatar, if present, must agree.
+      if (row.parentElement?.closest(ITEM)) {
+        const titleLinks = links.filter(a => all(a, '[data-click-from="title"]').some(owned));
+        const senders = titleLinks.filter(a => {
+          const arrow = a.nextElementSibling, recipient = arrow?.nextElementSibling;
+          return visible(arrow) && arrow.matches('div.ym1IYI4C') &&
+            getComputedStyle(arrow).borderLeftStyle === 'solid' &&
+            titleLinks.includes(recipient) && account(recipient) && account(a) !== account(recipient);
+        });
+        if (titleLinks.length === 2 && senders.length === 1) {
+          const sender = account(senders[0]);
+          return result(sender && (!avatar || avatar === sender) ? sender : null);
+        }
+      }
       // Multiple accounts: a distinct visible text link must corroborate the sole avatar.
       // Neither the DOM order nor a mentioned/replied-to account proves authorship.
       if (avatar && links.some(a => a !== avatars[0] && !inAvatar(a) && text(a) && account(a) === avatar)) return result(avatar);
