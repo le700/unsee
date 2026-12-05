@@ -6,9 +6,9 @@ const source=fs.readFileSync(path.join(__dirname,'..','cloud_native_scan.js'),'u
 const O='https://www.douyin.com',P=O+'/note/456',A=O+'/user/author',B=O+'/user/b',C=O+'/user/c',D=O+'/user/d';
 const row=(p,k=p)=>({urls:[p],key:k});
 const base={href:P,authorUrls:[A],rootValid:true,risk:false,rows:[row(A),row(B)],busy:false,pendingReplies:0,replySelector:null,endMarker:false,scroll:null};
-const snap=(change={})=>({...base,replyOwnerKey:change.replySelector?A:null,...change});
+const snap=(change={})=>({...base,replyOwnerKey:change.replySelector?A:null,replySpec:change.replySelector?{selector:change.replySelector,scope:'html > *:nth-child(2)',ownerCss:'html > *:nth-child(2) > *:nth-child(1)',ownerKey:change.replyOwnerKey??A,label:'展开更多',x:20,y:30,verified:true}:null,...change});
 const child=(p,k=p,owner=A)=>({...row(p,k),branchOwnerKey:owner});
-const reply='html > *:nth-child(2):text-is("展开更多"):visible';
+const reply='html > *:nth-child(2)';
 const scroll=(top=0,max=200)=>({selector:'html > *:nth-child(2)',top,max,deltaY:70,x:20,y:30,usable:true});
 function fake(stages,{include=false,protect=[],canScroll=true,previewChange={},clockStep=0,failClick=false,failScroll=false,cua=false}={}){
   let stage=0, reads=0, clock=0;const calls=[];
