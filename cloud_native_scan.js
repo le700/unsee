@@ -10,13 +10,19 @@ async function unseeBoundedScan(tab, request, host = {}) {
       return u.origin === origin && !u.username && !u.password && /^\/user\/[A-Za-z0-9_-]+\/?$/.test(u.pathname) && u.pathname.replace(/\/$/, '') !== '/user/self' ? origin + u.pathname.replace(/\/$/, '') : null;
     } catch (_) { return null; }
   };
-  const started = Date.now(), budgetMs = 30000, maxActions = 12, maxSamples = 80, pollsPerAction = 12;
+  // Managed cloud-browser calls are slower than local Playwright calls.
+  // Presets stay finite, and an exhausted traversal never claims completeness.
+  const thorough = request?.scanDepth === 'thorough';
+  const started = Date.now(), budgetMs = thorough ? 240000 : 30000,
+    maxActions = thorough ? 160 : 12, maxSamples = thorough ? 640 : 80,
+    pollsPerAction = thorough ? 8 : 12;
   // Existing preview validates the request, opens the list if necessary, and checks identity.
   const initial = await unseePreview(tab, request);
   const seen = new Set(initial.commentCandidates || []), seenAll = new Set(), rowIdentities = new Map();
   const author = initial.author;
   const collect = host.collectComments === true, observedComments = new Map();
   let commentsCapped=false;
+  const displayedTotals=new Set();
   const commentExport=()=>{
     const rows=identityValid?[...observedComments.values()].map(({body,ref,sender,rowId,parentRef,ambiguous,link,senderLabel})=>({body,ref,sender,rowId,parentRef,ambiguous,senderLabel,relation:link?(parentRef?"thread_parent":"unresolved_reply_parent"):"top_level"})):[];
     return {format:'unsee-comment-evidence-v1',rows,coverage:'observed_only',capped:commentsCapped,
@@ -37,6 +43,8 @@ async function unseeBoundedScan(tab, request, host = {}) {
     initialObservedUnique:initial.observedUnique, observedUnique:samples ? seenAll.size : initial.observedUnique, observedCommentCandidates:seen.size, unresolvedRowsMax:unresolved, transientEmptyRowsMax, unresolvedRowsCurrent:last?.bad??initial.unresolvedRowsMax??0, pendingLoadingRowsCurrent:last?.pending??0, rowsRemovedObserved:initial.rowsRemovedObserved || removed > 0,
     baselineRows, addedRowObservations:additions, removedRowObservations:removed, scrollResetsObserved:scrollResets, endMarkerObserved:endObserved,
     pendingReplyControls:last ? last.pendingReplies : initial.pendingReplyControls, activeLoadingNow:last ? !!last.busy : initial.activeLoadingNow, lastScrollTop:last?.scroll?.top ?? null,
+    displayedCommentTotal:displayedTotals.size===1?[...displayedTotals][0]:null,
+    displayedCommentTotalChanged:displayedTotals.size>1,
     events, limits:{budgetMs,maxActions,maxSamples,pollsPerAction}});
   if (initial.scanStatus !== 'observed_loaded' || !author) return finish(initial.stopReason || 'initial_preview_incomplete');
   const pw = tab.playwright;
@@ -86,6 +94,21 @@ async function unseeBoundedScan(tab, request, host = {}) {
       }
       const single = one(identities(links));
       if (single) return result(single);
+      // This native nested-reply layout uses two title links separated by
+      // a right-pointing reply icon. A visible avatar, if present, must agree.
+      if (row.parentElement?.closest(ITEM)) {
+        const titleLinks = links.filter(a => all(a, '[data-click-from="title"]').some(owned));
+        const senders = titleLinks.filter(a => {
+          const arrow = a.nextElementSibling, recipient = arrow?.nextElementSibling;
+          return visible(arrow) && arrow.matches('div.ym1IYI4C') &&
+            getComputedStyle(arrow).borderLeftStyle === 'solid' &&
+            titleLinks.includes(recipient) && account(recipient) && account(a) !== account(recipient);
+        });
+        if (titleLinks.length === 2 && senders.length === 1) {
+          const sender = account(senders[0]);
+          return result(sender && (!avatar || avatar === sender) ? sender : null);
+        }
+      }
       // Multiple accounts: a distinct visible text link must corroborate the sole avatar.
       // Neither the DOM order nor a mentioned/replied-to account proves authorship.
       if (avatar && links.some(a => a !== avatars[0] && !inAvatar(a) && text(a) && account(a) === avatar)) return result(avatar);
@@ -168,9 +191,12 @@ async function unseeBoundedScan(tab, request, host = {}) {
     const busy=roots.some(e=>e.getAttribute('aria-busy')==='true')||all(root,'[aria-busy="true"], [role="progressbar"]').length>0||leaves.some(e=>/^(?:加载中|正在加载|加载更多中)[…。.\s]*$/.test(text(e))&&(e.closest(ITEM+', .replyContainer')||inView(e)));
     let scroll=null;
     if(scroller){const b=clip(scroller);const x=Math.floor((b.l+b.r)/2),y=Math.floor((b.t+b.d)/2);const hit=document.elementFromPoint(x,y);scroll={selector:selector(scroller),top:scroller.scrollTop,max:Math.max(0,scroller.scrollHeight-scroller.clientHeight),deltaY:Math.max(1,Math.floor(scroller.clientHeight*.7)),x,y,usable:b.r>b.l&&b.d>b.t&&!!hit&&scroller.contains(hit)};}
-    return {href:location.href,authorUrls:[...authors],risk,rootValid:true,rows,busy,pendingReplies:controls.length,
+    const countsShown=[...new Set(all(document,'span,div,button').filter(
+      e=>!e.children.length&&!e.closest(ITEM+', '+REC+', '+ROOT)
+    ).map(e=>text(e).match(/^评论\s*[(（]\s*(\d+)\s*[)）]$/u)?.[1]).filter(Boolean).map(Number))];
+    return {href:location.href,authorUrls:[...authors],risk,rootValid:true,rows,busy,pendingReplies:controls.length,countsShown,
       replySelector:replySpec?.selector??null,replyOwnerKey,replySpec,
-      endMarker:leaves.some(e=>text(e)==='暂时没有更多评论'),scroll};
+      endMarker:leaves.some(e=>!e.closest(ITEM+', .replyContainer')&&inView(e)&&text(e)==='暂时没有更多评论'),scroll};
   }, {collect});
   const canonicalPost = raw => {try{const u=new URL(raw);return u.origin===origin&&!u.username&&!u.password?origin+u.pathname.replace(/\/$/,''):null;}catch(_){return null;}};
   const modalMatches = (raw, expected) => {
@@ -192,6 +218,7 @@ async function unseeBoundedScan(tab, request, host = {}) {
     const ids=new Set(s.authorUrls.map(profile));
     if(ids.size!==1||!ids.has(author)){identityValid=false;return 'author_conflict';}
     if(!s.rootValid||!Array.isArray(s.rows))return 'comment_list_unavailable_or_ambiguous';
+    for(const total of s.countsShown??[]) if(Number.isSafeInteger(total)&&total>=0) displayedTotals.add(total);
     const keys=[], owners=[], branches=new Map(), capture=[];let bad=0,pending=0;
     for(const row of s.rows){const ids=new Set(Array.isArray(row?.urls)?row.urls.map(profile):[]);if(ids.size!==1||ids.has(null)){if(Array.isArray(row?.urls)&&row.urls.length===0&&row.loading===true)pending++;else bad++;continue;}const p=[...ids][0];if(row.id){if(rowIdentities.has(row.id)&&rowIdentities.get(row.id)!==p){identityValid=false;return 'comment_identity_conflict';}rowIdentities.set(row.id,p);}seenAll.add(p);const k=JSON.stringify([p,row.key]);keys.push(k);owners.push(row.key);
       if(typeof row.branchOwnerKey==='string'){
