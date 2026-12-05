@@ -56,7 +56,7 @@ async function unseeCaptureCloudComments(tab, target, options={}) {
       const point=box?[Math.floor((Math.max(0,box.left)+Math.min(innerWidth,box.right))/2),Math.floor((Math.max(0,box.top)+Math.min(innerHeight,box.bottom))/2)]:null;
       const count=all(document,'[data-e2e="comment-count"]').map(x=>x.innerText.trim()).find(x=>/^\d+$/.test(x));
       const leaves=all(r,'div,span,p').filter(e=>!e.children.length&&!e.closest(item)).map(e=>e.innerText.trim());
-      return {authors,entries,count:count===undefined?null:Number(count),replies:buttons.length,
+      return {source:location.href,authors,entries,count:count===undefined?null:Number(count),replies:buttons.length,
         position:point&&panel.contains(document.elementFromPoint(...point))?{point,top:panel.scrollTop,max:panel.scrollHeight-panel.clientHeight}:null,
         gate:all(document,'[role="alert"],[role="dialog"],dialog').some(e=>/安全验证|验证码|操作频繁|请先登录|访问受限/.test(e.innerText)),
         busy:leaves.some(x=>/^(加载中|正在加载)$/.test(x)),end:leaves.includes('暂时没有更多评论')};
@@ -74,6 +74,7 @@ async function unseeCaptureCloudComments(tab, target, options={}) {
     phase='sample';
     if(await tab.url()!==target) throw Error('comment_source_changed');
     sample=await capture();
+    if(sample.source!==target)throw Error('comment_source_changed');
     if(sample.gate) throw Error('site_restriction_visible');
     if(sample.authors.length!==1||!P.test(sample.authors[0])||
        (author!==null&&author!==sample.authors[0])) throw Error('comment_author_unverified');
@@ -105,7 +106,7 @@ async function unseeCaptureCloudComments(tab, target, options={}) {
     if(stable>=3){reason='comment_scan_stalled';break;}
     if(sample.replies){
       phase='expand_reply';
-      const controls=roots.first().getByRole('button',{name:/^(展开\s*\d+\s*条回复|查看更多回复|展开更多回复|展开更多)$/});
+      const controls=roots.first().locator('button,[role="button"],.comment-reply-expand-btn').filter({visible:true,hasText:/^\s*(展开\s*\d+\s*条回复|查看更多回复|展开更多回复|展开更多)\s*$/});
       if(!await controls.count())throw Error('reply_control_unavailable');
       await controls.first().click({timeout:6000});
     }else{

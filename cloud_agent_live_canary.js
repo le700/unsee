@@ -5,7 +5,7 @@ const unseeLiveProfileURL = /^https:\/\/www\.douyin\.com\/user\/(?!self$)[A-Za-z
 const unseeLiveWorkURL = /^https:\/\/www\.douyin\.com\/(?:note|video)\/\d+$/;
 
 async function unseeReadVisibleHandle(tab) {
-  const row=tab.playwright.locator('[data-e2e="user-info"] span').filter({hasText:/^\s*抖音号\s*[:：]\s*\S+\s*$/u});
+  const row=tab.playwright.locator('[data-e2e="user-info"] span').filter({visible:true,hasText:/^\s*抖音号\s*[:：]\s*\S+\s*$/u});
   return await row.count()===1?(await row.innerText()).match(/[:：]\s*(\S+)\s*$/u)?.[1]:null;
 }
 

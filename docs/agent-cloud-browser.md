@@ -76,7 +76,7 @@ badge separately without inferring why any specific comments are absent.
 
 Load `cloud_agent_workflow.js` with the existing scan, intent, bridge, live-canary
 and batch-UI helpers. Open the user-supplied work in the cloud browser and call
-`unseePrepareSelection({workTab, viewerTab, profileTab}, request)`. The trusted
+`unseePrepareSelection({workTab, viewerTab, profileTab}, request, host)`. The trusted
 request includes `runId`, the independently pinned `viewerHandle`, the user's
 `criteria`, explicit `includeAuthor` (boolean), and `protectProfiles` (array).
 The resulting object gives the Agent comment text, author labels, reply
@@ -100,7 +100,7 @@ Load `cloud_agent_comment_capture.js` for the live scan, and bind the
 Playwright and scroll handles for the same tab with `unseeCloudWorkTab`.
 Pass recovery options as the third argument to `unseePrepareSelection`:
 
-- `checkpoint(snapshot, metrics)` sends `{snapshot,metrics}` on stdin to
+- The same host used for execution must provide the durable journal at preparation. Its `scan-load` pins the previous source and author. The workflow sends `{snapshot,metrics}` on stdin to
   `node cloud_agent_batch.mjs STATE VIEWER scan-save RUN_ID`. It writes
   after each 25 new rows and at completion/interruption, with the scan
   phase, reply count and elapsed time. `scan-load` reads the last retained

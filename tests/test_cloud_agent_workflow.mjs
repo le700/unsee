@@ -1,3 +1,5 @@
+import {execFileSync} from 'node:child_process';
+import {fileURLToPath} from 'node:url';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync,mkdtempSync,rmSync} from 'node:fs';
@@ -34,13 +36,16 @@ function harness({fails=false,coverage=scan}={}) {
       if(fails)throw Error('lost receipt');return {...p,status:'blocked_verified'};}
   });
   const journal=(id,action,input)=>withBatchJournal(folder,request.viewerHandle,j=>{
+    if(action==='scan-load')return j.loadScan(id);
+    if(action==='scan-save')return j.saveScan(id,input.snapshot,input.metrics);
     approvals.push(action);const existing=j.load(id);
     if(action==='freeze'){assert.equal(existing,null);j.write(buildManagedBatch(input.request,input.scan),true);return;}
     const result=applyBatchCommand(existing,action,input);
     if(!['status','next'].includes(action))j.write(existing,false);
     return result;
   });
-  return {prepare:r=>start(tabs,r),host:{journal,isStopped:()=>false},seen,approvals,
+  const host={journal,isStopped:()=>false};
+  return {prepare:r=>start(tabs,r,host),host,seen,approvals,
     cleanup:()=>rmSync(folder,{recursive:true,force:true})};
 }
 
@@ -134,7 +139,7 @@ test('live capture preserves its last sample and checkpoint when the renderer cr
   const captureSrc=readFileSync(new URL('../cloud_agent_comment_capture.js',import.meta.url),'utf8');
   const capture=runInNewContext(captureSrc+'\nunseeCaptureCloudComments;');
   const handles={count:async()=>1,filter(){return this;},first(){return this;},waitFor:async()=>{}};
-  const snap={authors:[author],entries:[{rowId:'c',sender:peer,senderLabel:'Peer',parent:-1,
+  const snap={source:target,authors:[author],entries:[{rowId:'c',sender:peer,senderLabel:'Peer',parent:-1,
     body:{kind:'text',text:'match',truncated:false}}],
     count:2,replies:0,position:{point:[1,1],top:0,max:500},gate:false,busy:false,end:false};
   const snapshots=[];
@@ -146,4 +151,44 @@ test('live capture preserves its last sample and checkpoint when the renderer cr
   assert.equal(result.commentEvidence.accountWrites,0);
   assert.equal(snapshots.at(-1)[1].phase,'scroll');
   assert.throws(()=>buildManagedBatch({...request,mode:'all'},result),/comment_scan_not_ready/);
+});
+
+test('durable preparation survives an early crash and pins the author across restarts',async t=>{
+  const dir=mkdtempSync(join(tmpdir(),'unsee-prepare-'));
+  t.after(()=>rmSync(dir,{recursive:true,force:true}));
+  const cli=fileURLToPath(new URL('../cloud_agent_batch.mjs',import.meta.url));
+  const journal=(id,cmd,payload)=>JSON.parse(execFileSync(process.execPath,
+    [cli,dir,request.viewerHandle,cmd,id],{input:payload&&JSON.stringify(payload),encoding:'utf8'}));
+  const work=id=>({id,url:async()=>target});
+  const tabs={workTab:work('old'),viewerTab:{id:'viewer'},profileTab:{id:'profile'}};
+  let current=scan, replaced=0;
+  const prepare=runInNewContext(sources+'\nunseePrepareSelection;',{
+    unseeAgentPreflight:async()=>({viewerPinned:true}),
+    unseeCaptureCloudComments:async(tab,url,options)=>{
+      if(tab.id==='old')throw Error("The tab's renderer crashed");
+      await options.checkpoint(current,{phase:'sample'});
+      return current;
+    }
+  });
+  const host={journal,replaceWorkTab:async()=>{replaced++;return work('replacement');}};
+  assert.equal((await prepare(tabs,request,host)).observedComments,3);
+  assert.equal(replaced,1);
+  assert.equal(journal(request.runId,'scan-load').snapshot.author,author);
+  current={...scan,author:other};
+  await assert.rejects(()=>prepare({...tabs,workTab:work('fresh')},request,host),/scan_checkpoint_source_changed/);
+  assert.equal(journal(request.runId,'scan-load').snapshot.author,author);
+});
+
+test('a changed target handle stops before the confirmation click',async()=>{
+  let clicks=0;
+  const commit=runInNewContext(sources+'\nunseeBatchCommit;',{
+    unseeLiveProfileURL:/^https:\/\/www\.douyin\.com\/user\/[\w-]+$/,
+    unseeAgentPreflight:async()=>({viewerPinned:true}),
+    unseeReadVisibleHandle:async()=>'different',
+    unseeCanarySubmit:async()=>{clicks++;}
+  });
+  const tabs={workTab:{id:'w'},viewerTab:{id:'v'},profileTab:{id:'p'}};
+  await assert.rejects(()=>commit(tabs,{handle:'expected'},{...request,profile:peer,author,
+    role:'commenter',status:'confirm_intent_recorded'}),/profile_identity_changed/);
+  assert.equal(clicks,0);
 });

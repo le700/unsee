@@ -45,12 +45,14 @@ async function unseeBatchOpen(tabs,step) {
   const confirm=tab.playwright.getByRole('button',{name:'确认拉黑',exact:true});
   await confirm.waitFor({state:'visible',timeout:4500});
   if (await confirm.count()!==1||await tab.url()!==step.profile) throw Error('no_unique_confirmation');
-  return {...base,status:'confirm_ready'};
+  return {...base,status:'confirm_ready',handle:who};
 }
 
 async function unseeBatchCommit(tabs,prepared,permit) {
   if (permit?.status!=='confirm_intent_recorded') throw Error('durable_send_permit_required');
   await unseeBatchCheck(tabs,permit);
+  const handle=await unseeReadVisibleHandle(tabs.profileTab);
+  if(!handle||handle!==prepared.handle||handle===permit.viewerHandle)throw Error('profile_identity_changed');
   const result=await unseeCanarySubmit(tabs.profileTab,tabs.workTab,prepared,permit);
   return {...result,profile:permit.profile};
 }

@@ -25,15 +25,35 @@ async function unseePrepareSelection(inputTabs, request, recovery={}) {
   const protectProfiles=[...request.protectProfiles];
   const check=await unseeAgentPreflight(tabs.workTab,tabs.viewerTab,{target,viewerHandle});
   if (!check.viewerPinned) throw Error('verified_viewer_required');
-  const scanOptions={checkpoint:recovery.checkpoint};
-  let scan=await unseeCaptureCloudComments(tabs.workTab,target,scanOptions);
-  if (scan.stopReason==='browser_interrupted'&&typeof recovery.replaceWorkTab==='function') {
+  const durable=typeof recovery.journal==='function';
+  const saved=durable?await recovery.journal(runId,'scan-load'):null;
+  if(saved&&saved.snapshot?.target!==target)throw Error('scan_checkpoint_source_changed');
+  let author=saved?.snapshot.author;
+  const pin=snapshot=>{
+    if(snapshot.target!==target||(author&&snapshot.author!==author))throw Error('scan_checkpoint_source_changed');
+    author=snapshot.author;
+  };
+  const scanOptions={checkpoint:async(snapshot,metrics)=>{
+    pin(snapshot);
+    if(durable)await recovery.journal(runId,'scan-save',{snapshot,metrics});
+    else if(recovery.checkpoint)await recovery.checkpoint(snapshot,metrics);
+  }};
+  const capture=()=>unseeCaptureCloudComments(tabs.workTab,target,scanOptions);
+  let scan;
+  try { scan=await capture(); }
+  catch(error){
+    if(!unseeIsBrowserTransportError(error)||typeof recovery.replaceWorkTab!=='function')throw error;
+  }
+  if ((!scan||scan.stopReason==='browser_interrupted')&&typeof recovery.replaceWorkTab==='function') {
+    if(scan)pin(scan);
     const previous=tabs.workTab, next=await recovery.replaceWorkTab(target,previous);
     if(!next?.id||next.id===previous.id||[tabs.viewerTab.id,tabs.profileTab?.id].includes(next.id))throw Error('invalid_replacement_work_tab');
     tabs.workTab=next;
-    await unseeAgentPreflight(tabs.workTab,tabs.viewerTab,{target,viewerHandle});
-    scan=await unseeCaptureCloudComments(tabs.workTab,target,scanOptions);
+    const check=await unseeAgentPreflight(next,tabs.viewerTab,{target,viewerHandle});
+    if(!check.viewerPinned)throw Error('verified_viewer_required');
+    scan=await capture();
   }
+  pin(scan);
   if (scan.rowsRemovedObserved!==false) throw Error('comment_scan_not_ready');
   const view=unseeBuildIntentPrompt(scan,{target,criteria,protectProfiles});
   let launched=false;
@@ -41,7 +61,7 @@ async function unseePrepareSelection(inputTabs, request, recovery={}) {
     target, observedComments:view.comments.length, authorIncluded:includeAuthor,
     comments:view.comments, prompt:view.prompt,
     async execute(selectionJson, host, authorization) {
-      if (launched || authorization?.explicitlyAuthorized!==true || authorization.runId!==runId ||
+      if (!durable || host!==recovery || launched || authorization?.explicitlyAuthorized!==true || authorization.runId!==runId ||
           !tabs.profileTab || new Set([tabs.workTab.id,tabs.viewerTab.id,tabs.profileTab.id]).size!==3 ||
           typeof host?.journal!=='function'||typeof host.isStopped!=='function') {
         throw Error('authorized_durable_selection_required');
