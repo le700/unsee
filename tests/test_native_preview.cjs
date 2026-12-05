@@ -116,3 +116,25 @@ test('real busy state still waits or times out despite offscreen tail', async ()
   const g = fake(busy,snap({offscreenLoadingMarkers:1})); const q = await run(g);
   assert.equal(q.scanStatus,'observed_loaded'); assert.equal(q.complete,false);
 });
+
+test('same post path with foreign or ambiguous modal id stops before opening', async () => {
+  for (const query of ['?modal_id=999', '?modal_id=', '?modal_id=456&modal_id=999', '?modal_id=456&modal_id=456', '?%6dodal_id=999']) {
+    const f = fake(snap({href:P+query,rootCount:0,rows:[]})); const r = await run(f,{includeAuthor:true});
+    assert.equal(r.stopReason,'modal_id_mismatch'); assert.deepEqual(f.calls,['read']);
+    assert.equal(r.author,null); assert.equal(r.authorCandidate,null); assert.deepEqual(r.commentCandidates,[]);
+    assert.equal(r.complete,false); assert.equal(r.executionAvailable,false); assert.equal(r.accountWrites,0);
+  }
+});
+test('foreign modal appearing during preview clears previously observed candidates', async () => {
+  const f = fake(snap(),snap({href:P+'?modal_id=999'})); const r=await run(f,{includeAuthor:true});
+  assert.equal(r.stopReason,'modal_id_mismatch'); assert.deepEqual(f.calls,['read','read']);
+  assert.equal(r.author,null); assert.equal(r.authorCandidate,null); assert.deepEqual(r.commentCandidates,[]);
+});
+test('requested foreign modal rejected before DOM; matching modal and tracking query allowed', async () => {
+  const f = fake(snap()); const r=await run(f,{target:P+'?modal_id=999'});
+  assert.equal(r.stopReason,'modal_id_mismatch'); assert.deepEqual(f.calls,[]);
+  for(const query of ['?modal_id=456','?from=share','?from=share&modal_id=456']){
+    const g=fake(snap({href:P+query})); const q=await run(g,{target:P+query});
+    assert.equal(q.scanStatus,'observed_loaded'); assert.equal(q.target,P); assert.deepEqual(q.commentCandidates,[B,C]);
+  }
+});
