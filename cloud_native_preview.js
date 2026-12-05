@@ -14,6 +14,13 @@ async function unseePreview(tab, request) {
       return ORIGIN + u.pathname.replace(/\/$/, '');
     } catch (_) { return null; }
   };
+  // The path alone is insufficient: a different work may be open as a modal.
+  const modalMatches = (raw, expected) => {
+    try {
+      const ids = new URL(raw).searchParams.getAll('modal_id');
+      return ids.length === 0 || (ids.length === 1 && ids[0] === expected.split('/').pop());
+    } catch (_) { return false; }
+  };
   if (!request || typeof request !== 'object' || Array.isArray(request) ||
       Object.keys(request).some(k => !['target', 'includeAuthor', 'protectProfiles'].includes(k))) throw new Error('invalid_request');
   const target = canonical(request.target, POST);
@@ -130,12 +137,14 @@ async function unseePreview(tab, request) {
       activeLoadingNow: !!(last && last.busy),
       endMarkerObserved: !!(last && last.endMarker), automaticPagination: false, automaticScrolling: false};
   };
+  if (!modalMatches(request.target, target)) return finish('modal_id_mismatch');
   // The host must already be on the requested post. Never navigate or guess a short URL.
   for (let attempt = 0; attempt < 20; attempt++) {
     let s;
     try { s = await snapshot(); } catch (_) { return finish('host_dom_query_failed'); }
     sampleCount++;
     if (!s || canonical(s.href, POST) !== target) { author = null; return finish('target_mismatch'); }
+    if (!modalMatches(s.href, target)) { author = null; return finish('modal_id_mismatch'); }
     if (s.risk) return finish('platform_or_login_guard');
     if (s.ambiguousRoot) return finish('ambiguous_comment_list');
     if (!Array.isArray(s.authorUrls) || !Array.isArray(s.rows)) return finish('invalid_host_snapshot');
