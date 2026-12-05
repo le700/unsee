@@ -1,4 +1,8 @@
+<p align="center"><img src="assets/unsee-logo.png" alt="Unsee logo" width="120"></p>
+
 <h1 align="center">Unsee 不见</h1>
+
+<p align="center"><strong>简体中文</strong> · <a href="README.en.md">English</a></p>
 
 <p align="center"><strong>把抖音评论区交给 Agent，按你的条件筛选账号并批量拉黑。</strong></p>
 
