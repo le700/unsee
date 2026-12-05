@@ -18,14 +18,9 @@
   <a href="#integration">Agent 接入</a>
 </p>
 
-<table align="center">
-  <tr>
-    <td align="center"><strong>▣</strong> 视频 / 图文</td>
-    <td align="center"><strong>↳</strong> 楼中楼</td>
-    <td align="center"><strong>◇</strong> 语义筛选</td>
-    <td align="center"><strong>✓</strong> 状态核验</td>
-  </tr>
-</table>
+<p align="center">
+  <img src="assets/unsee-brand.svg" width="960" alt="Unsee — 减少噪音，自主掌控。作品链接、楼中楼识别、语义筛选与结果核验。">
+</p>
 
 ---
 
@@ -37,28 +32,22 @@
 >
 > 拉黑这条作品下直接进行人身攻击的评论者，保留普通讨论。
 
-<table>
-  <thead>
-    <tr><th>COMMENT THREAD · 评论区</th><th>DECISION · 筛选</th></tr>
-  </thead>
-  <tbody>
-    <tr><td><strong>灰格_示例</strong><br>我不同意这个观点。</td><td>○ 保留</td></tr>
-    <tr><td>↳ <strong>银点_示例</strong> 回复灰格_示例<br>你真是个蠢货。</td><td><strong>● 加入名单</strong></td></tr>
-    <tr><td><strong>浅雾_示例</strong><br>有没有其他解释？</td><td>○ 保留</td></tr>
-  </tbody>
-</table>
+<p align="center">
+  <img src="assets/unsee-demo.zh.svg" width="960" alt="虚构演示：读取三条评论，选中一名直接进行人身攻击的评论者，确认拉黑一人，待确认零人。">
+</p>
 
-```text
-UNSEE / RUN SUMMARY
-─────────────────────────────────
-SCAN       可见评论           3
-SELECT     命中账号           1
-VERIFY     确认拉黑           1
-PENDING    待确认             0
-─────────────────────────────────
-```
+<sub>流程概念示意，非真实运行截图。评论、昵称和演示结果均为虚构。</sub>
 
-<sub>交互示意。评论、昵称与结果均为虚构。</sub>
+<details>
+<summary>查看演示文字版</summary>
+
+- 灰格_示例：我不同意这个观点。——保留。
+- 银点_示例回复灰格_示例：你真是个蠢货。——加入名单。
+- 浅雾_示例：有没有其他解释？——保留。
+
+演示结果：3 条可见评论，1 个命中账号，1 个确认拉黑，0 个待确认。
+
+</details>
 
 <a name="workflow"></a>
 
@@ -94,13 +83,9 @@ flowchart TD
 
 ## 实测记录
 
-<table align="center">
-  <tr>
-    <td align="center" width="33%"><sub>SCAN</sub><h2>752</h2>可见评论</td>
-    <td align="center" width="33%"><sub>SELECT</sub><h2>17 + 1</h2>命中账号及作者</td>
-    <td align="center" width="33%"><sub>VERIFY</sub><h2>18 / 18</h2>确认生效</td>
-  </tr>
-</table>
+<p align="center">
+  <img src="assets/unsee-results.svg" width="960" alt="实测：752 条可见评论，17 个命中账号及作者，共 18 个确认生效。">
+</p>
 
 一次真实 Agent 云浏览器任务中，Unsee 扫描了 752 条可见评论，筛出 17 个评论账号，并按用户要求将作者列在最后。执行中途发生中断，随后沿用冻结名单续跑，最终 18 个账号均确认生效。
 
@@ -145,4 +130,4 @@ Unsee 运行在 Agent 已有、获授权且登录抖音的云浏览器中，通�
 
 ---
 
-<p align="center"><sub>UNSEE / 不见</sub></p>
+<p align="center"><sub>UNSEE / 不见 · LESS NOISE. MORE CONTROL.</sub></p>
