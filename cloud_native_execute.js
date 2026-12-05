@@ -11,25 +11,49 @@ async function unseeRun(tab, request, host = {}) {
   if(!request||!['execute','resume'].includes(request.mode)||!post(request.target)||!(/^[A-Za-z0-9_-]{1,80}$/.test(request.runId||''))||('includeAuthor' in request&&typeof request.includeAuthor!=='boolean')||('protectProfiles' in request&&!Array.isArray(request.protectProfiles)))return stop('explicit_valid_request_required');
   const include=request.includeAuthor===true, protectedSet=new Set(request.protectProfiles||[]);
   if([...protectedSet].some(x=>!profile(x)))return stop('invalid_protection');
+  let selection=null;
+  if(Object.prototype.hasOwnProperty.call(request,'selection')){
+    if(!Array.isArray(request.selection)||request.selection.length>1000)return stop('invalid_selection_plan');
+    const unique=new Set();
+    selection=[];
+    for(const e of request.selection){
+      if(!e||!profile(e.sender)||typeof e.text!=='string'||!e.text.trim()||e.text.length>5000||
+        (e.rowId!==null&&e.rowId!==undefined&&(typeof e.rowId!=='string'||!e.rowId||e.rowId.length>256))||
+        unique.has(e.sender)||protectedSet.has(e.sender))return stop('invalid_selection_plan');
+      unique.add(e.sender);
+      selection.push({sender:e.sender,text:e.text,rowId:e.rowId??null});
+    }
+    if(!selection.length)return stop('empty_selection_plan');
+    selection.sort((a,b)=>a.sender<b.sender?-1:a.sender>b.sender?1:0);
+  }
+  const chosen=selection?new Set(selection.map(e=>e.sender)):null;
+  const verifiedSelection=(s,sel)=>!sel||sel.every(e=>{
+    if(e.sender===s.author||!s.commentCandidates.includes(e.sender)||!Array.isArray(s.commentEvidence?.rows)||s.commentEvidence.capped)return false;
+    return s.commentEvidence.rows.filter(r=>r.sender===e.sender&&!r.ambiguous&&!r.body?.truncated&&
+      r.body?.text===e.text&&(e.rowId===null||r.rowId===e.rowId)).length===1;
+  });
   const protection=[...protectedSet].sort(), j=host.journal;
   if(!tab?.playwright||typeof host.navigateProfile!=='function'||!j||!['load','create','save'].every(k=>typeof j[k]==='function'))return stop('host_navigation_or_durable_journal_unavailable');
   const persist=async(kind)=>{try{if(await j[kind](clone(r))!==true)throw Error();return true;}catch(_){checkpointError=true;return false;}};
   try{r=await j.load(request.runId);}catch(_){return stop('checkpoint_load_failed');}
   if(request.mode==='execute'){
     if(r!==null)return stop('run_id_exists_use_resume');
-    try{scan=await unseeCuaScan(tab,{target:request.target,includeAuthor:include,protectProfiles:protection},host.cuaTab??tab,host.clickReply);}catch(_){return stop('scan_failed');}
+    try{scan=await unseeCuaScan(tab,{target:request.target,includeAuthor:include,protectProfiles:protection},host.cuaTab??tab,host.clickReply,{collectComments:selection!==null});}catch(_){return stop('scan_failed');}
     if(scan?.target!==request.target||scan.scanStatus!=='observed_end'||scan.stopReason!=='observed_end_marker'||!profile(scan.author)||scan.unresolvedRowsCurrent!==0||scan.pendingLoadingRowsCurrent!==0||scan.pendingReplyControls!==0||scan.activeLoadingNow!==false||!Array.isArray(scan.commentCandidates)||scan.commentCandidates.some(x=>!profile(x)))return stop('scan_not_safely_settled');
-    const entries=[...new Set(scan.commentCandidates)].filter(x=>x!==scan.author&&!protectedSet.has(x)).map(url=>({url,role:'commenter',status:'unprocessed'}));
+    if(!verifiedSelection(scan,selection))return stop('selection_evidence_unverified');
+    const entries=[...new Set(scan.commentCandidates)].filter(x=>x!==scan.author&&!protectedSet.has(x)&&(!chosen||chosen.has(x))).map(url=>({url,role:'commenter',status:'unprocessed'}));
     const authorAllowed=include&&!protectedSet.has(scan.author)&&scan.rowsRemovedObserved===false;
     if(authorAllowed)entries.push({url:scan.author,role:'author',status:'unprocessed'});
-    r={version:1,runId:request.runId,target:request.target,includeAuthor:include,protection,author:scan.author,authorDeferred:include&&!authorAllowed,scan:clone(scan),entries};
+    const frozen=clone(scan);
+    if(selection){frozen.commentEvidence.rows=frozen.commentEvidence.rows.filter(e=>chosen.has(e.sender));scan=frozen;}
+    r={version:1,runId:request.runId,target:request.target,includeAuthor:include,protection,selection,author:scan.author,authorDeferred:include&&!authorAllowed,scan:frozen,entries};
     if(!await persist('create'))return stop('checkpoint_create_failed');
   }else{
     // The host must return its own trusted, exclusive, persisted record, not page input.
-    if(!r||r.version!==1||r.runId!==request.runId||r.target!==request.target||r.includeAuthor!==include||JSON.stringify(r.protection)!==JSON.stringify(protection)||!profile(r.author)||!Array.isArray(r.entries))return stop('checkpoint_mismatch');
+    if(!r||r.version!==1||r.runId!==request.runId||r.target!==request.target||r.includeAuthor!==include||JSON.stringify(r.protection)!==JSON.stringify(protection)||JSON.stringify(r.selection??null)!==JSON.stringify(selection)||!profile(r.author)||!Array.isArray(r.entries))return stop('checkpoint_mismatch');
     const s=r.scan, valid=s?.target===r.target&&s.author===r.author&&s.scanStatus==='observed_end'&&s.stopReason==='observed_end_marker'&&s.unresolvedRowsCurrent===0&&s.pendingLoadingRowsCurrent===0&&s.pendingReplyControls===0&&s.activeLoadingNow===false&&Array.isArray(s.commentCandidates)&&s.commentCandidates.every(profile);
-    if(!valid)return stop('checkpoint_scan_mismatch');
-    const expected=[...new Set(s.commentCandidates)].filter(x=>x!==r.author&&!protectedSet.has(x)).map(url=>({url,role:'commenter'}));
+    if(!valid||!verifiedSelection(s,selection))return stop('checkpoint_scan_mismatch');
+    const expected=[...new Set(s.commentCandidates)].filter(x=>x!==r.author&&!protectedSet.has(x)&&(!chosen||chosen.has(x))).map(url=>({url,role:'commenter'}));
     const authorAllowed=include&&!protectedSet.has(r.author)&&s.rowsRemovedObserved===false;
     if(authorAllowed)expected.push({url:r.author,role:'author'});
     if(r.authorDeferred!==(include&&!authorAllowed)||r.entries.length!==expected.length||r.entries.some((e,i)=>!e||e.url!==expected[i].url||e.role!==expected[i].role||!['unprocessed','intent','unknown','blocked','already'].includes(e.status)))return stop('checkpoint_roster_mismatch');
