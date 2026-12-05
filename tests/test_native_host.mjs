@@ -44,26 +44,28 @@ async function fixture(browser, t, {withholdReadback=false,wrongViewer=false}={}
   const clicks=[], blocked=new Set([b]);
   const context=await browser.newContext({viewport:{width:1320,height:900},serviceWorkers:'block'});
   t.after(()=>context.close());
-  let hide=withholdReadback, unknown=0;
+  let hide=withholdReadback; const unknown=new Map();
+  const deny=(route,url)=>{const k=url.origin+url.pathname;unknown.set(k,(unknown.get(k)??0)+1);return route.abort();};
   await context.route('**/*',async route=>{
     const url=new URL(route.request().url());
-    if (url.origin!==origin) {unknown++;return route.abort();}
+    if (url.origin!==origin) return deny(route,url);
+    if (url.pathname==='/favicon.ico' && route.request().method()==='GET') return route.fulfill({status:204});
     if (url.pathname==='/user/self')return route.fulfill({status:302,headers:{location:wrongViewer?u('fixture-wrong'):viewer}});
     if (url.href===target) return route.fulfill({contentType:'text/html; charset=UTF-8',body:base+
       '<main><div data-e2e="user-info"><a href="'+author+'">Author</a></div><div data-e2e="comment-list"><div data-e2e="comment-item" data-comment-id="1"><a href="'+a+'">A</a><button id=reply>展开1条回复</button><div class="replyContainer" id=branch></div></div><div data-e2e="comment-item" data-comment-id="2"><a href="'+b+'">B</a></div><p>暂时没有更多评论</p></div></main><script>reply.onclick=()=>{branch.innerHTML='+JSON.stringify('<div data-e2e="comment-item" data-comment-id="3"><a href="'+c+'">C</a></div>')+';reply.remove();}</script>'});
-    if (![viewer,author,a,b,c,u('fixture-wrong')].includes(url.href)){unknown++;return route.abort();}
+    if (![viewer,author,a,b,c,u('fixture-wrong')].includes(url.href))return deny(route,url);
     if (route.request().method()==='POST') {
       clicks.push(url.href);blocked.add(url.href);
       return route.fulfill({body:hide?'no':'yes'});
     }
     return route.fulfill({contentType:'text/html; charset=UTF-8',body:base+'<main id=user_detail_element><div data-e2e=user-header><a data-e2e=user-profile-link href="'+url.href+'">Fixture</a></div>'+
       (blocked.has(url.href)?'<p data-e2e=user-block-status>你已经拉黑对方，无法查看其作品</p>':
-      '<button id=more>更多</button><div id=menu role=menu hidden><button id=block>拉黑</button></div><dialog id=panel>拉黑后，对方将无法给你发私信<button id=confirm>确认拉黑</button><button>取消</button></dialog><script>const moreEl=document.getElementById("more"), menuEl=document.getElementById("menu"), blockEl=document.getElementById("block"), panelEl=document.getElementById("panel"), confirmEl=document.getElementById("confirm");moreEl.onclick=()=>menuEl.hidden=false;blockEl.onclick=()=>{menuEl.hidden=true;panelEl.show()};confirmEl.onclick=async()=>{const r=await fetch(location.pathname,{method:"POST"});const yes=await r.text();panelEl.close();if(yes==="yes")document.querySelector("main").insertAdjacentHTML("beforeend","<p data-e2e=user-block-status>你已经拉黑对方，无法查看其作品</p>");};</script>')+'</main>'});
+      '<button id=more class=VDBpHQxP><svg width="12" height="4" viewBox="0, 0, 12, 4"><path d="M0 2H12"/></svg></button><div id=menu role=menu hidden><button id=block>拉黑</button></div><dialog id=panel>拉黑后，对方将无法给你发私信<button id=confirm>确认拉黑</button><button>取消</button></dialog><script>const moreEl=document.getElementById("more"), menuEl=document.getElementById("menu"), blockEl=document.getElementById("block"), panelEl=document.getElementById("panel"), confirmEl=document.getElementById("confirm");moreEl.onclick=()=>menuEl.hidden=false;blockEl.onclick=()=>{menuEl.hidden=true;panelEl.show()};confirmEl.onclick=async()=>{const r=await fetch(location.pathname,{method:"POST"});const yes=await r.text();panelEl.close();if(yes==="yes")document.querySelector("main").insertAdjacentHTML("beforeend","<p data-e2e=user-block-status>你已经拉黑对方，无法查看其作品</p>");};</script>')+'</main>'});
   });
-  return {page:await context.newPage(),withholdOff(){hide=false;},clicks,unknown:()=>unknown};
+  return {page:await context.newPage(),withholdOff(){hide=false;},clicks,unknown:()=>Object.fromEntries(unknown)};
 }
 test('runner with real local navigation, click dispatch, and persisted journal (offline fixture)', {timeout:50000},async t=>{
-  const browser=await chromium.launch({headless:true,executablePath:process.env.UNSEE_TEST_CHROMIUM||undefined});
+  const browser=await chromium.launch({headless:true,executablePath:process.env.UNSEE_TEST_CHROMIUM||undefined,args:['--host-resolver-rules=MAP * ~NOTFOUND']});
   t.after(()=>browser.close());
   const d=directory(t);
   const f=await fixture(browser,t,{withholdReadback:true});
@@ -82,7 +84,7 @@ test('runner with real local navigation, click dispatch, and persisted journal (
   assert.equal(resume.stopReason,'frozen_roster_finished');
   assert.deepEqual(resume.counts,{blocked:3,already:1,unknown:0,unprocessed:0});
   assert.deepEqual(f.clicks,[a,c,author]);
-  assert.equal(f.unknown(),0);
+  assert.deepEqual(f.unknown(),{});
   const wrong=await fixture(browser,t,{wrongViewer:true});
   await assert.rejects(runOnPage(wrong.page,{...rq,runId:'fixture-wrong-viewer'},{journal:j,viewer}),/waitForURL|viewer_identity/);
   assert.deepEqual(wrong.clicks,[]);
