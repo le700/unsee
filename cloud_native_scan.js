@@ -56,7 +56,7 @@ async function unseeBoundedScan(tab, request, host = {}) {
       const named=links.filter(a=>names.some(n=>a.contains(n)||n.contains(a)));
       const urls=[...new Set((named.length?named:links).map(a=>a.href))];
       // Key is a heuristic only; preserve multiplicities for repeated replies.
-      const own=all(row,'*').filter(e=>!e.children.length&&e.closest(ITEM)===row&&!e.closest('button, [role="button"], .replyContainer')).map(text).join(' ');
+      const own=all(row,'*').filter(e=>{const control=e.closest('button, [role="button"], .replyContainer');return !e.children.length&&e.closest(ITEM)===row&&(!control||!row.contains(control));}).map(text).join(' ');
       const id=row.getAttribute('data-comment-id')||row.getAttribute('data-cid');
       return {urls,id,key:id||JSON.stringify([urls,own])};
     });
