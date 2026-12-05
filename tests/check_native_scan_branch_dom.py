@@ -12,9 +12,9 @@ HARNESS = r'''async ({source,target}) => {
   const scan=new Function('location','unseePreview',source+'\nreturn unseeCuaScan;')({href:target},preview);
   let clicks=0;
   const tab={playwright:{evaluate:async fn=>fn(),locator:sel=>({click:async()=>{
-    const m=sel.match(/^(.*):text-is\(("[^"]+")\):visible$/);
-    if(!m)throw Error('unexpected locator');
-    const el=document.querySelector(m[1]);if(!el||el.innerText.trim()!==JSON.parse(m[2]))throw Error('wrong locator');
+    if(sel.includes(':text-is')||sel.includes(':visible'))throw Error('unexpected pseudo selector');
+    const nodes=document.querySelectorAll(sel),el=nodes[0];
+    if(nodes.length!==1||!el||el.tagName!=='BUTTON'||!el.closest('[data-e2e="comment-list"]'))throw Error('wrong locator');
     clicks++;el.click();
   }})}};
   const result=await scan(tab,{target,includeAuthor:false});
@@ -46,6 +46,14 @@ def main():
             r=out['result']
             assert out['clicks']==1 and r['stopReason']=='reply_no_progress' and r['events'][0]['branchAddedRows']==0 and r['events'][0]['addedRows']==1 and not r['executionAvailable'],out
             print('PASS real DOM unrelated new row does not confirm scoped branch expansion')
+            out=check('document.getElementById("branch").innerHTML=\'<div data-e2e="comment-item" aria-busy="true"><span>加载中</span></div>\';setTimeout(()=>{document.getElementById("branch").innerHTML=\'<div data-e2e="comment-item"><a href="/user/d">D</a></div>\'},450)')
+            r=out['result']
+            assert out['clicks']==1 and r['stopReason']=='observed_end_marker' and r['transientEmptyRowsMax']==1 and r['unresolvedRowsCurrent']==0 and O+'/user/d' in r['commentCandidates'],out
+            print('PASS DOM loading placeholder resolves within polling budget')
+            out=check('document.getElementById("branch").innerHTML=\'<div data-e2e="comment-item"><span>missing account</span></div>\'')
+            r=out['result']
+            assert out['clicks']==1 and r['stopReason']=='unresolved_comment_rows' and r['transientEmptyRowsMax']==0 and r['unresolvedRowsCurrent']==1,out
+            print('PASS DOM empty row without loading evidence stops')
             ctx.close()
         finally:
             browser.close()
