@@ -4,42 +4,33 @@
 
 <h1 align="center">Unsee 不见</h1>
 
-<p align="center"><strong>Tell your Agent which Douyin commenters to block. Unsee handles the batch.</strong></p>
-<p align="center">Understand the conversation, freeze the target list, verify every outcome.</p>
+<p align="center">Tell your Agent which Douyin commenters to block. Unsee handles the batch.</p>
+
+<p align="center"><a href="README.md">简体中文</a> · <strong>English</strong></p>
 
 <p align="center">
-  <a href="README.md">简体中文</a> · <strong>English</strong>
-</p>
-
-<p align="center">
-  <a href="#demo">Demo</a> ·
-  <a href="#workflow">How it works</a> ·
-  <a href="#results">Real-world results</a> ·
+  <a href="#demo">Demo</a> &nbsp; / &nbsp;
+  <a href="#workflow">Workflow</a> &nbsp; / &nbsp;
+  <a href="#results">Field test</a> &nbsp; / &nbsp;
   <a href="#integration">Integration</a>
 </p>
 
-<p align="center">
-  <img src="assets/unsee-brand.svg" width="960" alt="Unsee — Less noise. More control. Post links, threaded replies, AI filtering, verified results.">
-</p>
-
----
+<p align="center"><img src="assets/unsee-brand.svg" width="960" alt="Less noise. More control."></p>
 
 <a name="demo"></a>
 
-## In action
+## 01 / Start with your intent
 
-> **YOU → AGENT**
->
-> Block commenters who make direct personal attacks on this post. Leave ordinary disagreements alone.
+Share a Douyin video or photo post with your Agent and describe the commenters you want to filter out. Unsee captures the conversation, freezes the target list, executes the blocks and verifies the outcomes.
 
-<p align="center">
-  <img src="assets/unsee-demo.en.svg" width="960" alt="Illustrative workflow: three fictional comments, one direct personal attack selected, one confirmed block, zero pending.">
-</p>
+<p align="center"><img src="assets/unsee-demo.en.svg" width="960" alt="Fictional example: three visible comments, one selected account, one confirmed block, zero pending."></p>
 
-<sub>Conceptual illustration of the workflow; not a live product screenshot. All comments, usernames and results are fictional.</sub>
+<sub>Conceptual illustration, not a live product screenshot. All comments, usernames and outcomes are fictional.</sub>
 
 <details>
-<summary>Text version of the demonstration</summary>
+<summary>Text version of the demo</summary>
+
+Request: Block direct personal attacks. Keep ordinary disagreements.
 
 - GrayGrid_demo: I disagree with this take. — Keep.
 - SilverDot_demo replies to GrayGrid_demo: You're an idiot. — Select.
@@ -51,83 +42,50 @@ Illustrative result: 3 visible comments, 1 matching account, 1 confirmed block, 
 
 <a name="workflow"></a>
 
-## How it works
+## 02 / From comments to outcomes
 
-```mermaid
-flowchart TD
-    A["01 · Post link + criteria"] --> B["02 · Unsee reads comments and replies"]
-    B --> C["03 · Agent selects accounts"]
-    C --> D["04 · Unsee freezes the list and blocks"]
-    D --> E["05 · Verify web state and report outcomes"]
-```
+<p align="center"><img src="assets/unsee-flow.en.svg" width="960" alt="Input a post link and criteria; Unsee scans comments and replies; the Agent selects targets; Unsee freezes the list, blocks accounts and reads back results."></p>
 
-| Capability | What it does |
-| :--- | :--- |
-| ↗ **Link input** | Share a Douyin video or photo post with your Agent and describe your selection criteria. |
-| ↳ **Context capture** | Scroll through the comment section and expand nested replies in the Agent's existing signed-in cloud browser. Capture comment text, authors and reply relationships. |
-| ◇ **Account selection** | The Agent selects accounts supported by comment evidence; Unsee deduplicates and freezes the target list. |
-| ✓ **Verified execution** | Once authorized, Unsee opens each target profile, uses Douyin's native web blocking controls, and verifies the resulting state. |
+Unsee scrolls through the comments and expands nested replies in the Agent's existing signed-in cloud browser. It captures comment text, authors and reply relationships. The Agent selects targets in context; Unsee deduplicates and freezes the list, then uses Douyin's native web controls to block each account and verify its state once authorized.
 
-### Two selection modes
+**Criteria-based** — Follow natural-language instructions. Only accounts supported by clear comment evidence enter the list.
 
-<table>
-  <tr>
-    <td width="50%" valign="top"><strong>◇ Criteria-based</strong><br><br>The Agent evaluates comments and replies in context against your natural-language instructions, excluding targets without sufficient evidence.</td>
-    <td width="50%" valign="top"><strong>▤ All visible commenters</strong><br><br>Skip semantic filtering and deduplicate accounts from a completed scan of the comments visible to the signed-in account.</td>
-  </tr>
-</table>
+**All visible commenters** — Skip semantic filtering and deduplicate accounts from a completed scan.
 
-Both modes exclude the post creator by default. The creator is added last only at your explicit request. The signed-in account and designated protected accounts are excluded as well. A read-only scan never triggers blocking.
+Both modes protect the signed-in account, designated protected accounts and the post creator by default. The creator is added last only at your explicit request. A read-only scan never triggers blocking.
 
 <a name="results"></a>
 
-## Real-world results
+## 03 / Field test
 
-<p align="center">
-  <img src="assets/unsee-results.svg" width="960" alt="Field test: 752 visible comments, 17 matching accounts plus the creator, 18 out of 18 confirmed blocks.">
-</p>
+<p align="center"><img src="assets/unsee-results.svg" width="960" alt="752 visible comments, 17 matching accounts plus the creator, 18 out of 18 confirmed blocks."></p>
 
-In a real Agent cloud-browser run, Unsee collected 752 visible comments. The Agent identified 17 matching commenter accounts, and the post creator was added last at the user's request. Execution was interrupted and later resumed using the frozen list. All 18 blocks were ultimately confirmed.
+In one real cloud-browser run, Unsee scanned **752** visible comments and identified **17** matching accounts. The creator was included at the user's request. After an interruption, execution resumed from the frozen list and ultimately confirmed **18 / 18** blocks.
 
-### Execution report
+Reports distinguish confirmed new blocks, previously blocked accounts, skipped accounts, pending verification and unprocessed accounts. Only explicitly confirmed new blocks count as successful execution.
 
-| State | Meaning |
-| :--- | :--- |
-| ✓ Confirmed | The web interface explicitly confirms the block. |
-| = Already blocked | The account was blocked beforehand; not counted as a new block. |
-| — Skipped | Excluded by protection rules or otherwise not subject to execution. |
-| ? Pending verification | A submission has an uncertain outcome; only readback is permitted. |
-| · Not processed | No execution yet; not counted as successful. |
+<details>
+<summary>Coverage and execution boundaries</summary>
 
-<a name="coverage"></a>
+- Each scan covers up to 1,000 visible comments and replies. The displayed comment count and the number actually visible are recorded separately.
+- Reaching the cap, incomplete loading or ambiguous comment ownership stops the run at the scan or review stage.
+- If a submission has an uncertain outcome, check the same account without repeating confirmation. An unresolved outcome prevents execution from advancing to later accounts, including the creator.
+- Frozen-list continuation has been demonstrated in a real run. The latest crash-recovery mechanism has not completed live acceptance testing.
 
-## Coverage and development status
-
-- **Scan limit:** Up to 1,000 visible comments and replies per scan. The displayed comment count and the number actually visible are reported separately.
-- **Coverage checks:** Reaching the cap, incomplete loading or ambiguous comment ownership stops the run at the scan or review stage.
-- **Execution order:** An unresolved account prevents execution from advancing to subsequent accounts, including the post creator. An uncertain submission requires checking the same account, never repeating confirmation.
-
-> [!NOTE]
-> Blocking and frozen-list continuation have been demonstrated in real cloud-browser runs. The latest crash-recovery mechanism is still undergoing development validation and has not completed live acceptance testing.
+</details>
 
 <a name="integration"></a>
 
-## Agent integration
+## 04 / Agent integration
 
-Unsee works through the supported browser tools of an Agent's existing, authorized, signed-in Douyin cloud-browser session. No separate browser, cookie copying or personal computer is required.
+Unsee operates through the supported browser tools of an Agent's existing, authorized, signed-in Douyin cloud-browser session. No separate browser, cookie copying or personal computer is required.
 
-| Component | Role |
-| :--- | :--- |
-| Agent cloud browser | Read comments, operate the web interface and verify outcomes |
-| JavaScript helpers | Bind the browser, validate targets and orchestrate execution |
-| Node.js 24 + SQLite | Persist run records and state for the durable batch workflow |
+The host loads the corresponding JavaScript helpers. Durable batch execution uses Node.js 24 and SQLite in the Agent's cloud workspace to retain run records. Setup depends on the host environment.
 
-**[↗ Read the cloud-browser integration guide](https://github.com/le700/unsee/blob/feat/durable-native-host/docs/agent-cloud-browser.md)**
+**[Cloud-browser integration guide →](https://github.com/le700/unsee/blob/feat/durable-native-host/docs/agent-cloud-browser.md)**
 
-Integration requires host-specific setup. The earlier Python CLI is a separate development track and does not follow this cloud-browser integration process.
-
-The cloud-browser implementation is on the [development branch](https://github.com/le700/unsee/tree/feat/durable-native-host); `main` retains the standalone Python CLI.
+The cloud-browser implementation is on the [development branch](https://github.com/le700/unsee/tree/feat/durable-native-host). The earlier standalone Python CLI remains on `main` as a separate development track.
 
 ---
 
-<p align="center"><sub>UNSEE / 不见 · LESS NOISE. MORE CONTROL.</sub></p>
+<p align="center"><sub>UNSEE &nbsp; / &nbsp; LESS NOISE. MORE CONTROL.</sub></p>
