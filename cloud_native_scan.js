@@ -15,6 +15,14 @@ async function unseeBoundedScan(tab, request, host = {}) {
   const initial = await unseePreview(tab, request);
   const seen = new Set(initial.commentCandidates || []), seenAll = new Set(), rowIdentities = new Map();
   const author = initial.author;
+  const collect = host.collectComments === true, observedComments = new Map();
+  let commentsCapped=false;
+  const commentExport=()=>{
+    const rows=identityValid?[...observedComments.values()].map(({body,ref,sender,rowId,parentRef,ambiguous,link,senderLabel})=>({body,ref,sender,rowId,parentRef,ambiguous,senderLabel,relation:link?(parentRef?"thread_parent":"unresolved_reply_parent"):"top_level"})):[];
+    return {format:'unsee-comment-evidence-v1',rows,coverage:'observed_only',capped:commentsCapped,
+      missingBody:rows.filter(r=>r.body.kind==='unavailable').length,
+      ambiguousRows:rows.filter(r=>r.ambiguous).length, accountWrites:0};
+  };
   const protectedSet = new Set((request.protectProfiles || []).map(profile));
   let samples = 0, replyClicks = 0, scrolls = 0, removed = 0, additions = 0, scrollResets = 0;
   let unresolved = initial.unresolvedRowsMax || 0, transientEmptyRowsMax = 0, endObserved = initial.endMarkerObserved, last = null;
@@ -25,6 +33,7 @@ async function unseeBoundedScan(tab, request, host = {}) {
     automaticPagination:replyClicks > 0, automaticScrolling:scrolls > 0, uiClicks:initial.uiClicks+replyClicks, replyClicks, scrolls, scanSamples:samples,
     author:identityValid ? author : null, authorCandidate:identityValid ? initial.authorCandidate : null,
     authorStatus:identityValid ? initial.authorStatus : 'unknown', commentCandidates:identityValid ? [...seen] : [],
+    ...(collect ? {commentEvidence:commentExport()} : {}),
     initialObservedUnique:initial.observedUnique, observedUnique:samples ? seenAll.size : initial.observedUnique, observedCommentCandidates:seen.size, unresolvedRowsMax:unresolved, transientEmptyRowsMax, unresolvedRowsCurrent:last?.bad??initial.unresolvedRowsMax??0, pendingLoadingRowsCurrent:last?.pending??0, rowsRemovedObserved:initial.rowsRemovedObserved || removed > 0,
     baselineRows, addedRowObservations:additions, removedRowObservations:removed, scrollResetsObserved:scrollResets, endMarkerObserved:endObserved,
     pendingReplyControls:last ? last.pendingReplies : initial.pendingReplyControls, activeLoadingNow:last ? !!last.busy : initial.activeLoadingNow, lastScrollTop:last?.scroll?.top ?? null,
@@ -32,7 +41,7 @@ async function unseeBoundedScan(tab, request, host = {}) {
   if (initial.scanStatus !== 'observed_loaded' || !author) return finish(initial.stopReason || 'initial_preview_incomplete');
   const pw = tab.playwright;
   // No DOM mutation in evaluate. Layout, text and links only.
-  const read = () => pw.evaluate(() => {
+  const read = () => pw.evaluate(({collect=false}={}) => {
     const ITEM='[data-e2e="comment-item"], .comment-item', ROOT='[data-e2e="comment-list"], .comment-mainContent';
     const AUTHOR='[data-e2e="video-author"], [data-e2e="video-author-name"], [data-e2e="feed-video-author"], [data-e2e="video-detail-author"], [data-e2e="video-info-author"], [data-e2e="note-author"], [data-e2e="note-author-name"], [data-e2e="user-info"], .user-info';
     const REC='[data-e2e="recommend-list"], [data-e2e="recommend-item"]';
@@ -82,6 +91,37 @@ async function unseeBoundedScan(tab, request, host = {}) {
       if (avatar && links.some(a => a !== avatars[0] && !inAvatar(a) && text(a) && account(a) === avatar)) return result(avatar);
       return result(null);
     };
+    const bodyOf = row => {
+      const scope='[data-e2e="comment-content"], [data-e2e="comment-text"], .comment-content, .FduGc_lz';
+      const candidates=all(row,scope).filter(el=>el.closest(ITEM)===row&&!el.closest(REC));
+      const top=candidates.filter(el=>!candidates.some(p=>p!==el&&p.contains(el)));
+      if(top.length!==1)return {kind:'unavailable',text:null};
+      let hasMedia=false;
+      const walk=n=>{
+        if(n.nodeType===3)return n.nodeValue??'';
+        if(n.nodeType!==1||!visible(n)||n.closest(ITEM)!==row||n.matches('button, [role="button"], svg, script, style, .replyContainer'))return '';
+        if(n.tagName==='BR')return '\n';
+        if(['IMG','VIDEO','AUDIO','CANVAS'].includes(n.tagName)){
+          hasMedia=true;
+          const alt=n.tagName==='IMG'?n.getAttribute('alt'):null;
+          return alt ? '['+alt.replace(/^\[|\]$/g,'')+']' : '';
+        }
+        return Array.from(n.childNodes).map(walk).join('');
+      };
+      const content=walk(top[0]).trim(),truncated=content.length>5000;
+      return {kind:content?(hasMedia?'text_with_media':'text'):(hasMedia?'media_only':'unavailable'),
+        text:content?content.slice(0,5000):null,truncated};
+    };
+    const labelOf=(row,url)=>{
+      if(!url)return null;
+      const names=all(row,'[data-click-from="title"], [data-e2e="comment-username"], [data-e2e="comment-user-name"], .comment-username').filter(el=>{
+        const a=el.closest('a[href]')||el.querySelector('a[href]');
+        if(!a||el.closest(ITEM)!==row||a.closest(ITEM)!==row||a.closest(REC))return false;
+        try{const u=new URL(a.href);return u.origin+u.pathname.replace(/\/$/,'')===url;}catch(_){return false;}
+      });
+      const values=[...new Set(names.map(text).filter(Boolean))];
+      return values.length===1?values[0].slice(0,200):null;
+    };
     const rowElements=rowsOf(root);
     const rows=rowElements.map(row=>{
       const {urls,hasLinks} = resolveRowAccount(row);
@@ -91,7 +131,7 @@ async function unseeBoundedScan(tab, request, host = {}) {
       const container=row.parentElement?.closest('.replyContainer');
       // Only a truly empty account row with explicit local/ancestor loading evidence may wait.
       const loading=!hasLinks && urls.length===0 && (rootExplicitBusy||scopedLoading(row,row)||!!(container&&root.contains(container)&&scopedLoading(container,container.closest(ITEM))));
-      return {urls,id,key:id||JSON.stringify([urls,own]),loading};
+      return {urls,id,key:id||JSON.stringify([urls,own]),loading,...(collect?{body:bodyOf(row),senderLabel:labelOf(row,urls[0])}:{})};
     });
     // Relate reply rows to the nearest replyContainer's owning comment.
     // The owner is matched by row key, never by the position of a different row.
@@ -107,10 +147,11 @@ async function unseeBoundedScan(tab, request, host = {}) {
     }
     const clip=e=>{const b=e.getBoundingClientRect();let l=Math.max(0,b.left),r=Math.min(innerWidth,b.right),t=Math.max(0,b.top),d=Math.min(innerHeight,b.bottom);for(let p=e.parentElement;p&&p!==document.body;p=p.parentElement){const style=getComputedStyle(p),q=p.getBoundingClientRect();if(/^(auto|scroll|overlay|hidden|clip)$/.test(style.overflowY)){t=Math.max(t,q.top+p.clientTop);d=Math.min(d,q.top+p.clientTop+p.clientHeight);}if(/^(auto|scroll|overlay|hidden|clip)$/.test(style.overflowX)){l=Math.max(l,q.left+p.clientLeft);r=Math.min(r,q.left+p.clientLeft+p.clientWidth);}}return {l,r,t,d};};
     const inView=e=>{const b=clip(e);return b.r>b.l&&b.d>b.t;};
-    const controls=all(root,'button, [role="button"]').filter(e=>{
+    const controls=all(root,'button, [role="button"], div.TWUYHHdV').filter(e=>{
       const label=text(e),row=e.closest(ITEM),container=e.closest('.replyContainer');
       if(!row||!root.contains(row)||e.closest(REC+', a[href]')||e.disabled||e.getAttribute('aria-disabled')==='true')return false;
-      if(label==='展开更多')return e.tagName==='BUTTON'&&!!container&&container.closest(ITEM)===row;
+      if(label==='展开更多')return (e.tagName==='BUTTON'||e.matches('div.TWUYHHdV'))&&!!container&&container.closest(ITEM)===row;
+       if(e.matches('div.TWUYHHdV'))return false;
       return /^(?:展开\s*(?:\d+\s*条)?\s*(?:回复|评论)|查看更多回复|查看\s*\d+\s*条回复|展开更多回复)$/.test(label);
     });
     const reply=controls.find(inView);
@@ -130,7 +171,7 @@ async function unseeBoundedScan(tab, request, host = {}) {
     return {href:location.href,authorUrls:[...authors],risk,rootValid:true,rows,busy,pendingReplies:controls.length,
       replySelector:replySpec?.selector??null,replyOwnerKey,replySpec,
       endMarker:leaves.some(e=>text(e)==='暂时没有更多评论'),scroll};
-  });
+  }, {collect});
   const canonicalPost = raw => {try{const u=new URL(raw);return u.origin===origin&&!u.username&&!u.password?origin+u.pathname.replace(/\/$/,''):null;}catch(_){return null;}};
   const modalMatches = (raw, expected) => {
     try {
@@ -151,13 +192,40 @@ async function unseeBoundedScan(tab, request, host = {}) {
     const ids=new Set(s.authorUrls.map(profile));
     if(ids.size!==1||!ids.has(author)){identityValid=false;return 'author_conflict';}
     if(!s.rootValid||!Array.isArray(s.rows))return 'comment_list_unavailable_or_ambiguous';
-    const keys=[], owners=[], branches=new Map();let bad=0,pending=0;
+    const keys=[], owners=[], branches=new Map(), capture=[];let bad=0,pending=0;
     for(const row of s.rows){const ids=new Set(Array.isArray(row?.urls)?row.urls.map(profile):[]);if(ids.size!==1||ids.has(null)){if(Array.isArray(row?.urls)&&row.urls.length===0&&row.loading===true)pending++;else bad++;continue;}const p=[...ids][0];if(row.id){if(rowIdentities.has(row.id)&&rowIdentities.get(row.id)!==p){identityValid=false;return 'comment_identity_conflict';}rowIdentities.set(row.id,p);}seenAll.add(p);const k=JSON.stringify([p,row.key]);keys.push(k);owners.push(row.key);
       if(typeof row.branchOwnerKey==='string'){
         if(!branches.has(row.branchOwnerKey))branches.set(row.branchOwnerKey,[]);
         branches.get(row.branchOwnerKey).push(k);
       }
+      if(collect && row.body)capture.push({p,row,k});
       if(p!==author&&!protectedSet.has(p))seen.add(p);}
+    if(collect){
+      const refs=new Map();
+      const keysInSample=new Map();
+      for(const {p,row,k} of capture){
+        const typed=JSON.stringify(row.id?['id',row.id]:['observed',p,row.branchOwnerKey??null,row.body]);
+        keysInSample.set(typed,(keysInSample.get(typed)??0)+1);
+        let item=observedComments.get(typed);
+        if(!item){
+          if(observedComments.size>=1000){commentsCapped=true;continue;}
+          item={ref:'c'+(observedComments.size+1),rowId:row.id||null,sender:p,senderLabel:row.senderLabel??null,body:row.body,parentRef:null,ambiguous:false,link:row.branchOwnerKey??null};
+          observedComments.set(typed,item);
+        }
+        if(item.sender!==p||JSON.stringify(item.body)!==JSON.stringify(row.body)||item.link!==(row.branchOwnerKey??null)||keysInSample.get(typed)>1)item.ambiguous=true;
+        const refList=refs.get(row.key)??[];
+        refList.push(item.ref);
+        refs.set(row.key,refList);
+      }
+      for(const item of observedComments.values()){
+        if(!item.link)continue;
+        const options=refs.get(item.link);
+        if(options?.length===1 && options[0]!==item.ref){
+          if(item.parentRef&&item.parentRef!==options[0])item.ambiguous=true;
+          else item.parentRef=options[0];
+        } else if(options?.length>1) item.ambiguous=true;
+      }
+    }
     unresolved=Math.max(unresolved,bad+pending);transientEmptyRowsMax=Math.max(transientEmptyRowsMax,pending);endObserved ||= s.endMarker===true;
     const current=counts(keys);
     if(previousKeys){additions+=diff(current,previousKeys);removed+=diff(previousKeys,current);}else baselineRows=keys.length;
@@ -237,10 +305,15 @@ async function unseeBoundedScan(tab, request, host = {}) {
  * scroll([x,y], "down", 0.65) method. The default is the same Tab object;
  * pass a separately exposed CUA handle explicitly if the host uses one.
  */
-async function unseeCuaScan(tab, request, cuaTab = tab, clickReply) {
+async function unseeCuaScan(tab, request, cuaTab = tab, clickReply, options = {}) {
   const scrollList = typeof cuaTab?.scroll === 'function' ? async spec => {
     if (!spec.usable || !Number.isInteger(spec.x) || !Number.isInteger(spec.y)) throw new Error('invalid_scroll_point');
     await cuaTab.scroll([spec.x, spec.y], 'down', 0.65);
   } : undefined;
-  return unseeBoundedScan(tab, request, {scrollList,clickReply});
+  return unseeBoundedScan(tab, request, {scrollList,clickReply,collectComments:options.collectComments===true});
+}
+
+/** Read-only comment evidence for an explicitly requested review. */
+async function unseeCollectComments(tab, request, cuaTab = tab, clickReply) {
+  return unseeCuaScan(tab, request, cuaTab, clickReply, {collectComments:true});
 }
