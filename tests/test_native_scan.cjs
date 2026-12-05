@@ -69,3 +69,27 @@ test('ambiguous or disappeared reply owner stops conservatively',async()=>{
   const f=fake([[snap({rows:[row(A),row(A),row(B)],replySelector:reply,pendingReplies:1})]]);assert.equal((await f.run()).stopReason,'reply_owner_unconfirmed');assert.deepEqual(f.calls,[]);
   const g=fake([[snap({replySelector:reply,pendingReplies:1})],[snap({rows:[row(B),child(C)]})]]);assert.equal((await g.run()).stopReason,'reply_owner_unconfirmed');assert.equal(g.calls.length,1);
 });
+
+test('bounded scan rejects a foreign modal at first or subsequent sample before actions',async()=>{
+  for(const samples of [[snap({href:P+'?modal_id=999',replySelector:reply,pendingReplies:1})],[snap({replySelector:reply,pendingReplies:1}),snap({href:P+'?modal_id=999'})]]){
+    const f=fake([samples],{include:true,cua:true});const r=await f.run();
+    assert.equal(r.stopReason,'modal_id_mismatch');assert.deepEqual(f.calls,[]);
+    assert.equal(r.author,null);assert.equal(r.authorCandidate,null);assert.deepEqual(r.commentCandidates,[]);
+    assert.equal(r.complete,false);assert.equal(r.executionAvailable,false);assert.equal(r.accountWrites,0);
+  }
+});
+test('foreign modal after reply or scroll stops further actions and clears candidates',async()=>{
+  for(const first of [snap({replySelector:reply,pendingReplies:1}),snap({scroll:scroll()})]){
+    const f=fake([[first],[snap({href:P+'?modal_id=999',replySelector:reply,pendingReplies:1})]],{include:true,cua:true});const r=await f.run();
+    assert.equal(r.stopReason,'modal_id_mismatch');assert.equal(f.calls.length,1);
+    assert.equal(r.author,null);assert.equal(r.authorCandidate,null);assert.deepEqual(r.commentCandidates,[]);assert.equal(r.accountWrites,0);
+  }
+});
+test('matching modal and tracking query remain valid, duplicate or empty modal rejected',async()=>{
+  for(const query of ['?modal_id=456','?from=share']){
+    const f=fake([[snap({href:P+query,endMarker:true})]]);const r=await f.run();assert.equal(r.stopReason,'observed_end_marker');assert.equal(r.complete,false);
+  }
+  for(const query of ['?modal_id=','?modal_id=456&modal_id=999','?modal_id=456&modal_id=456']){
+    const f=fake([[snap({href:P+query})]]);assert.equal((await f.run()).stopReason,'modal_id_mismatch');assert.deepEqual(f.calls,[]);
+  }
+});
