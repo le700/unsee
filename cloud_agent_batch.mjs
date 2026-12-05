@@ -24,10 +24,14 @@ export function buildManagedBatch(req, scan) {
       scan.rowsRemovedObserved!==false || scan.commentEvidence?.capped===true ||
       !Array.isArray(scan.commentCandidates) || scan.commentCandidates.length>5000 ||
       scan.commentCandidates.some(u=>!profile(u))) throw Error('comment_scan_not_ready');
-  if (req.mode==='all' && (scan.displayedCommentTotalChanged!==false ||
-      !Number.isSafeInteger(scan.displayedCommentTotal) ||
-      !Array.isArray(scan.commentEvidence?.rows) || scan.commentEvidence.capped!==false ||
-      scan.commentEvidence.rows.length<scan.displayedCommentTotal)) throw Error('comment_count_not_reconciled');
+  // The badge may include comments this signed-in viewer cannot see. The
+  // verified end of the web thread and resolvable rows define visible scope.
+  if (!Array.isArray(scan.commentEvidence?.rows) || scan.commentEvidence.capped!==false) {
+    throw Error('comment_evidence_missing_or_capped');
+  }
+  const coverage = { scope:'visible_to_current_account', observedRows:scan.commentEvidence.rows.length,
+    displayedTotal:!scan.displayedCommentTotalChanged && Number.isSafeInteger(scan.displayedCommentTotal) &&
+      scan.displayedCommentTotal>=0 ? scan.displayedCommentTotal : null };
   if (!Array.isArray(req.protectProfiles) || req.protectProfiles.some(u=>!profile(u))) throw Error('invalid_protection_list');
   const protect=new Set(req.protectProfiles);
   const observed=[...new Set(scan.commentCandidates)].filter(p=>p!==scan.author&&!protect.has(p));
@@ -50,13 +54,13 @@ export function buildManagedBatch(req, scan) {
   const entries=observed.filter(p=>req.mode==='all'||selected.has(p)).map(profile=>({profile,role:'commenter',state:'queued'}));
   if (req.includeAuthor&&!protect.has(scan.author)) entries.push({profile:scan.author,role:'author',state:'queued'});
   return {version:1,runId:req.runId,target:req.target,viewerHandle:req.viewerHandle,author:scan.author,
-    mode:req.mode,includeAuthor:req.includeAuthor,entries,cancelled:false};
+    mode:req.mode,includeAuthor:req.includeAuthor,coverage,entries,cancelled:false};
 }
 
 function summary(run) {
   const counts={queued:0,confirm_intent_recorded:0,unknown:0,blocked_verified:0,already:0,self_skipped:0};
   for (const e of run.entries) counts[e.state]++;
-  return {runId:run.runId,target:run.target,stopped:run.cancelled,planned:run.entries.length,counts,
+  return {runId:run.runId,target:run.target,stopped:run.cancelled,planned:run.entries.length,coverage:run.coverage,counts,
     done:!run.cancelled&&run.entries.every(e=>completed.has(e.state))};
 }
 
