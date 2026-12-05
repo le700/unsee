@@ -76,3 +76,23 @@ Budget: 30 seconds checked between calls (includes initial preview; not a cancel
 Report additions: baselineRows, addedRowObservations, removedRowObservations, observedCommentCandidates, initialObservedUnique, observedUnique (bounded snapshots, or initial count if no additional snapshot), replyClicks, scrolls, scanSamples, events and limits. Counts of row additions/removals are observed transitions, not globally unique comments. Fallback row keys are heuristic when no explicit comment ID exists. The author remains separately deferred and excluded from commenter candidates; protected profiles are excluded. Observing the end marker does not establish complete coverage. complete=false, executionAvailable=false, accountWrites=0 and coverage=unknown_bounded_observation are invariant. No inference from platform comment totals.
 
 Local Node 22.16.0: 14 new fake-driver tests plus 16 existing preview tests, 30/30 passed. The new tests substitute snapshots and a simulated scroll driver; they do not prove actual browser scrolling or actual DOM selector compatibility. Real hosted component verification of the prior preview patch is separate from this new bounded scanner. The exact new source and tests were hash-verified. Run `node --test tests/test_native_preview.cjs tests/test_native_scan.cjs`. Independent JS CI is checked against the final commit. Legacy Windows Python issue remains untouched.
+
+## CUA scroll binding and branch-local progress patch
+
+The latest hosted component feedback established the CUA Tab method scroll([x,y], "down", 0.65). Paste the unchanged cloud_native_preview.js and updated cloud_native_scan.js into the same authorized JS invocation:
+
+```js
+await unseeCuaScan(tab, {
+  target: 'https://www.douyin.com/note/7714616625743310834',
+  includeAuthor: false
+})
+```
+
+Here tab is the existing host-owned Tab exposing playwright and the verified CUA scroll method. If the host exposes its CUA Tab handle separately, pass that already-confirmed handle as the third argument (unseeCuaScan(tab, request, cuaTab)); it must control the same tab. The adapter binds precisely cuaTab.scroll([spec.x,spec.y], 'down', 0.65), preserving its receiver. No guessed method names, automatic attachment, or DOM scroll mutation. Missing scroll capability retains the existing safe stop. The supplied coordinates are the current clipped, hit-tested list viewport point. The default operation budget and read-only restrictions are unchanged.
+
+The new progress criteria require settled evidence:
+- Scroll position decrease is recorded as scrollResetsObserved and per-action scrollResets. A rollback plus settled new rows can continue, and a transient rollback followed by verified forward movement can continue. A reset alone, or transient progress that vanishes, stops with scroll_reset_without_confirmed_progress.
+- Reply rows are associated with the nearest replyContainer's owning comment, whose key must be uniquely identifiable before and after clicking. branchAddedRows counts new row-key multiplicities in that specific branch. A new branch member can confirm progress even if total rows and deduped accounts are unchanged. Unrelated list changes or another branch cannot confirm the action. Ambiguous or missing owner stops with reply_owner_unconfirmed; no branch progress stops with reply_no_progress.
+- Fallback row keys remain heuristics; they now exclude only controls and reply containers belonging to the row itself, not the enclosing branch. A reply moving into a branch should not spuriously change its key. Explicit comment ID identity guards are retained.
+
+Local Node 22.16.0: 36/36 fake-driver regression tests passed (6 added). Optional local offline Chromium fixture, python tests/check_native_scan_branch_dom.py, passed both cases using the production DOM reader and a synthetic locator: a new branch member with unchanged global rows/accounts, and a new unrelated row that does not validate expansion. The first DOM check identified an erroneous global key change on moving a reply; correcting row-local text extraction and rerunning both suites resolved it. These are synthetic tests only. The user-provided CUA and reply evidence is separate real-host component validation, not end-to-end verification of this commit. No account actions were performed. Independent CI runs Node tests, not the optional Chromium script. complete=false, executionAvailable=false, accountWrites=0 and coverage=unknown_bounded_observation remain invariant.
