@@ -378,7 +378,7 @@ def run_queue(page, targets, report, delay, protected=()):
         r=block_one(page,target,delay); row={'event':'result','index':i,'url':target,**r}
         report.write(json.dumps(row,ensure_ascii=False)+'\n'); report.flush(); os.fsync(report.fileno())
         print(json.dumps(row,ensure_ascii=False),flush=True); counts[r['status']]=counts.get(r['status'],0)+1
-        if r['status'] in {'unknown','halt'}: halted=True; break
+        if r['status'] not in {'blocked','already'}: halted=True; break
     return counts,halted
 
 def main():
@@ -386,13 +386,13 @@ def main():
     ap.add_argument('--profile',default=str(Path.home()/'.unsee'/'browser')); ap.add_argument('--browser',default=None,help='Path to Chromium executable (optional)'); ap.add_argument('--headless',action='store_true'); ap.add_argument('--delay-ms',type=int,default=1000)
     sub=ap.add_subparsers(dest='command',required=True); sub.add_parser('login');
     for name in ['scan','block']:
-        p=sub.add_parser(name); p.add_argument('video'); p.add_argument('--report',default=None); p.add_argument('--scan-timeout',type=int,default=1800); p.add_argument('--exclude-author',action='store_true',help='Never block the identified post author'); p.add_argument('--protect-profile', action='append', default=[], metavar='URL', help='Never block this Douyin profile; repeat as needed'); p.add_argument('--only-profile', metavar='URL', help='Restrict a fresh scan to one explicitly approved profile; requires --exclude-author')
+        p=sub.add_parser(name); p.add_argument('video'); p.add_argument('--report',default=None); p.add_argument('--scan-timeout',type=int,default=1800); author_mode=p.add_mutually_exclusive_group(); author_mode.add_argument('--exclude-author',dest='exclude_author',action='store_true',default=True,help='Exclude the post author (default)'); author_mode.add_argument('--include-author',dest='exclude_author',action='store_false',help='Include the author only after eligible commenters'); p.add_argument('--protect-profile', action='append', default=[], metavar='URL', help='Never block this Douyin profile; repeat as needed'); p.add_argument('--only-profile', metavar='URL', help='Restrict a fresh scan to one explicitly approved profile; incompatible with --include-author')
     a=ap.parse_args(); target=None
     if a.command!='login':
         target=canonical(a.video,VIDEO)
         if not target: ap.error('Use a full https://www.douyin.com/video/<id> or /note/<id> URL, not a short link')
     if getattr(a, 'only_profile', None) is not None and not a.exclude_author:
-        ap.error('--only-profile requires --exclude-author')
+        ap.error('--only-profile is incompatible with --include-author')
     if a.delay_ms<500: ap.error('delay-ms must be >=500')
     if a.command=='login' and a.headless: ap.error('Login requires a visible browser')
     try:
