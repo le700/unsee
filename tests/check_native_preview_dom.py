@@ -16,8 +16,9 @@ HARNESS = '''async ({source,target,includeAuthor}) => {
  const tab = {playwright: {
    evaluate: async fn => {calls.push('read'); return fn();},
    locator: selector => ({click: async () => {
-     if(selector !== '[data-e2e="feed-comment-icon"]:visible') throw Error('unexpected locator');
-     const nodes = [...document.querySelectorAll('[data-e2e="feed-comment-icon"]')].filter(e => e.getClientRects().length);
+     const match = selector.match(/^(html > (?:\\*:nth-child\\([0-9]+\\)(?: > )?)+):text-is\\(("[^"]+")\\):visible$/);
+     if(!match) throw Error('unexpected locator: '+selector);
+     const nodes = [...document.querySelectorAll(match[1])].filter(e => e.getClientRects().length && e.innerText.trim()===JSON.parse(match[2]));
      if(nodes.length !== 1) throw Error('ambiguous fixture locator');
      calls.push('open'); nodes[0].click();
    }})
@@ -41,11 +42,11 @@ def main():
             def check(html, include=False):
                 page.set_content('<base href="'+POST+'">'+html)
                 return page.evaluate(HARNESS, {'source':SOURCE,'target':POST,'includeAuthor':include})
-            html = HEADER + '''<button data-e2e="feed-comment-icon" onclick="document.getElementById('list').hidden=false;setTimeout(()=>{document.getElementById('late').hidden=false},150)">评论</button>
+            html = '<main>'+HEADER + '''<button data-e2e="feed-comment-icon" onclick="window.unexpected=1">评论</button><button onclick="document.getElementById('list').hidden=false;setTimeout(()=>{document.getElementById('late').hidden=false},150)">评论(113)</button>
             <div data-e2e="comment-list" id="list" hidden><div class="comment-mainContent">''' + ITEM + AUTHOR + '<div id="late" hidden>'+NESTED+'</div>' + '''<div data-e2e="comment-item" hidden><a href="/user/hidden">Hidden</a></div>
             <div data-e2e="recommend-list"><div data-e2e="comment-item"><a href="/user/recommend">Recommended</a></div></div>
             <div data-e2e="comment-item"><a href="/user/fixture-a?duplicate=1">A again</a><div class="replyContainer"><button onclick="window.unexpected=1">展开更多</button><button onclick="window.unexpected=1">收起</button></div></div>
-            <p>暂时没有更多评论</p></div></div>'''
+            <p>暂时没有更多评论</p></div></div></main>'''
             out = check(html, True); r = out['result']
             assert r['commentCandidates'] == [ORIGIN+'/user/fixture-a', ORIGIN+'/user/fixture-b'], out
             assert r['authorCandidate'] == ORIGIN+'/user/fixture-author' and r['authorStatus']=='deferred_coverage_unknown', out
@@ -61,6 +62,32 @@ def main():
             out=check(HEADER+'<div data-e2e="user-info"><a href="/user/another-author">Another</a></div><div data-e2e="comment-list">'+ITEM+'</div>')
             assert out['result']['stopReason']=='author_ambiguous_or_changed' and not out['result']['commentCandidates'], out
             print('PASS ambiguous author fails closed')
+            # Four categories requested by live acceptance. The offscreen label
+            # has a real DOM rectangle clipped by a scrollable list viewport.
+            opener='<button onclick="window.unexpected=1">评论(113)</button>'
+            out=check('<main>'+HEADER+opener+'<div data-e2e="comment-list">'+ITEM+'</div></main>')
+            assert out['result']['scanStatus']=='observed_loaded' and out['result']['uiClicks']==0 and out['unexpected']==0, out
+            print('PASS already-open list is not toggled')
+            out=check('<main>'+HEADER+opener+opener+'</main>')
+            assert out['result']['stopReason']=='comment_opener_not_unique' and out['result']['uiClicks']==0, out
+            print('PASS ambiguous exact count stops without clicking')
+            out=check(HEADER+opener)
+            assert out['result']['stopReason']=='note_detail_not_confirmed' and out['result']['uiClicks']==0, out
+            print('PASS unconfirmed detail stops without clicking')
+            tail='<div style="height:1100px"></div><p>加载中...</p>'
+            scroll='<div data-e2e="comment-list" class="comment-mainContent" style="height:180px;overflow-y:auto">'
+            out=check('<main>'+HEADER+scroll+ITEM+tail+'</div></main>',True)
+            r=out['result']
+            assert r['scanStatus']=='observed_loaded' and r['offscreenLoadingMarkers']==1 and r['activeLoadingMarkers']==0 and not r['activeLoadingNow'],out
+            assert not r['complete'] and not r['executionAvailable'] and r['accountWrites']==0 and r['authorStatus']=='deferred_coverage_unknown',out
+            print('PASS persistent clipped tail does not block loaded sample')
+            out=check('<main>'+HEADER+scroll+ITEM+'<p>正在加载</p>'+tail+'</div></main>')
+            r=out['result']
+            assert r['scanStatus']=='incomplete' and r['activeLoadingMarkers']==1 and r['offscreenLoadingMarkers']==1 and r['activeLoadingNow'],out
+            print('PASS visible active loading still blocks stable sample')
+            out=check('<main>'+HEADER+scroll+ITEM+'<div role="progressbar" style="height:10px"></div>'+tail+'</div></main>')
+            assert out['result']['scanStatus']=='incomplete' and out['result']['activeLoadingNow'],out
+            print('PASS explicit progressbar blocks despite clipped tail')
             ctx.close()
         finally:
             browser.close()
