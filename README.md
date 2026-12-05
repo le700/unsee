@@ -1,94 +1,148 @@
-<p align="center"><img src="assets/unsee-logo.png" alt="Unsee logo" width="120"></p>
+<p align="center">
+  <img src="assets/unsee-logo.png" alt="Unsee logo" width="120">
+</p>
 
 <h1 align="center">Unsee 不见</h1>
 
-<p align="center"><strong>简体中文</strong> · <a href="README.en.md">English</a></p>
+<p align="center"><strong>用自然语言筛选抖音评论者，交给 Agent 批量拉黑。</strong></p>
+<p align="center">读懂讨论上下文，固定目标名单，逐一确认执行结果。</p>
 
-<p align="center"><strong>把抖音评论区交给 Agent，按你的条件筛选账号并批量拉黑。</strong></p>
+<p align="center">
+  <strong>简体中文</strong> · <a href="README.en.md">English</a>
+</p>
 
-<p align="center">视频 / 图文 · 楼中楼识别 · 自然语言筛选 · 逐账号确认</p>
+<p align="center">
+  <a href="#demo">交互演示</a> ·
+  <a href="#workflow">工作原理</a> ·
+  <a href="#results">实测记录</a> ·
+  <a href="#integration">Agent 接入</a>
+</p>
+
+<table align="center">
+  <tr>
+    <td align="center"><strong>▣</strong> 视频 / 图文</td>
+    <td align="center"><strong>↳</strong> 楼中楼</td>
+    <td align="center"><strong>◇</strong> 语义筛选</td>
+    <td align="center"><strong>✓</strong> 状态核验</td>
+  </tr>
+</table>
 
 ---
 
-> **你 → Agent**
->
-> 这条作品里，拉黑直接进行人身攻击的评论者，保留普通讨论。
+<a name="demo"></a>
 
-| 评论区 · 读取结果 | 筛选结果 |
-| :--- | :--- |
-| **灰格_示例**：我不同意这个观点。 | 保留 |
-| ↳ **银点_示例** 回复灰格_示例：你真是个蠢货。 | 加入名单 |
-| **浅雾_示例**：有没有其他解释？ | 保留 |
+## 交互演示
+
+> **YOU → AGENT**
+>
+> 拉黑这条作品下直接进行人身攻击的评论者，保留普通讨论。
+
+<table>
+  <thead>
+    <tr><th>COMMENT THREAD · 评论区</th><th>DECISION · 筛选</th></tr>
+  </thead>
+  <tbody>
+    <tr><td><strong>灰格_示例</strong><br>我不同意这个观点。</td><td>○ 保留</td></tr>
+    <tr><td>↳ <strong>银点_示例</strong> 回复灰格_示例<br>你真是个蠢货。</td><td><strong>● 加入名单</strong></td></tr>
+    <tr><td><strong>浅雾_示例</strong><br>有没有其他解释？</td><td>○ 保留</td></tr>
+  </tbody>
+</table>
 
 ```text
 UNSEE / RUN SUMMARY
-──────────────────────────────
-可见评论       3
-命中账号       1
-确认拉黑       1
-待确认         0
-──────────────────────────────
+─────────────────────────────────
+SCAN       可见评论           3
+SELECT     命中账号           1
+VERIFY     确认拉黑           1
+PENDING    待确认             0
+─────────────────────────────────
 ```
 
-<sub>流程示意：评论、昵称与结果均为虚构，仅用于展示交互。</sub>
+<sub>交互示意。评论、昵称与结果均为虚构。</sub>
 
----
+<a name="workflow"></a>
 
-## 从一条链接开始
+## 工作原理
 
-**01 / 提出要求**
+```mermaid
+flowchart TD
+    A["01 · 作品链接 + 筛选条件"] --> B["02 · Unsee 读取评论与回复关系"]
+    B --> C["03 · Agent 筛选账号"]
+    C --> D["04 · Unsee 固定名单并逐个拉黑"]
+    D --> E["05 · 读回网页状态与执行报告"]
+```
 
-把抖音视频或图文的分享链接发给 Agent，用自然语言说明想拉黑哪类评论者。也可以明确要求处理全部可见评论者。
-
-**02 / 读懂评论区**
-
-Unsee 在 Agent 已登录的云浏览器中滚动评论区、展开楼中楼，记录评论正文、发言账号及回复关系。Agent 根据完整上下文判断哪些评论符合你的条件。
-
-**03 / 固定执行名单**
-
-Agent 选出有评论证据支持的目标，Unsee 按账号去重并固定名单。默认排除作品作者；只有你明确要求处理作者时，才将其放在名单最后。当前登录账号及指定保护名单也会被排除。
-
-**04 / 执行并核实**
-
-获得执行授权后，Unsee 逐个打开目标主页，通过抖音网页的拉黑菜单提交操作，再读回实际状态。最终报告区分本次确认生效、原已拉黑、跳过、待确认及未处理的账号。
-
-## 两种筛选方式
-
-| 按条件筛选 | 全部可见评论者 |
+| 能力 | 如何工作 |
 | :--- | :--- |
-| Agent 根据你的要求理解评论及回复上下文。 | 跳过语义筛选，处理本次完整扫描中可见的评论账号。 |
-| 证据不足的评论不进入名单。 | 同一账号发表多条评论，也只进入名单一次。 |
+| ↗ **链接输入** | 将抖音视频或图文分享链接连同筛选条件发给 Agent。 |
+| ↳ **上下文读取** | 在 Agent 已登录的云浏览器滚动评论区，展开楼中楼，读取正文、发言者和回复对象。 |
+| ◇ **名单筛选** | Agent 根据要求选择有证据支持的评论账号，Unsee 去重并冻结名单。 |
+| ✓ **执行核验** | 获得执行授权后逐个打开目标主页，通过抖音原生网页菜单拉黑，并读回真实状态。 |
 
-两种方式均支持楼中楼。只读扫描不会触发拉黑；作品作者始终需要单独明确授权。
+### 两种筛选模式
+
+<table>
+  <tr>
+    <td width="50%" valign="top"><strong>◇ 按条件筛选</strong><br><br>由 Agent 结合评论及回复上下文判断是否符合你的自然语言要求，证据不足时跳过。</td>
+    <td width="50%" valign="top"><strong>▤ 全部可见评论者</strong><br><br>跳过语义筛选，根据完整扫描结果按账号去重，处理当前登录账号可见的评论者。</td>
+  </tr>
+</table>
+
+两种模式均默认排除作品作者。只有用户明确要求，作者才会进入名单最后一位。当前登录账号与指定保护名单也会被排除；只读扫描不会触发拉黑。
+
+<a name="results"></a>
 
 ## 实测记录
 
-<table>
-<tr>
-<td align="center"><h2>752</h2>可见评论</td>
-<td align="center"><h2>17 + 1</h2>命中账号及作品作者</td>
-<td align="center"><h2>18 / 18</h2>确认生效</td>
-</tr>
+<table align="center">
+  <tr>
+    <td align="center" width="33%"><sub>SCAN</sub><h2>752</h2>可见评论</td>
+    <td align="center" width="33%"><sub>SELECT</sub><h2>17 + 1</h2>命中账号及作者</td>
+    <td align="center" width="33%"><sub>VERIFY</sub><h2>18 / 18</h2>确认生效</td>
+  </tr>
 </table>
 
-在一次真实的 Agent 云浏览器任务中，扫描得到 752 条可见评论，筛出 17 个评论账号，并根据用户要求将作品作者列入最后。执行中途发生中断，随后按已固定的名单继续处理，最终 18 个账号均确认生效。
+一次真实 Agent 云浏览器任务中，Unsee 扫描了 752 条可见评论，筛出 17 个评论账号，并按用户要求将作者列在最后。执行中途发生中断，随后沿用冻结名单续跑，最终 18 个账号均确认生效。
 
-## 覆盖范围与执行状态
+### 执行报告
 
-单次扫描最多处理 **1,000 条可见评论及回复**。可见范围以当前登录账号实际看到的网页内容为准，作品显示的评论总数单独记录。达到扫描上限、列表未完整加载或评论归属不明确时，停止在扫描或复核阶段。
+| 状态 | 含义 |
+| :--- | :--- |
+| ✓ 确认生效 | 已读到网页明确的拉黑成功状态。 |
+| = 原已拉黑 | 操作前已处于拉黑状态，不计入新增。 |
+| — 跳过 | 按保护规则排除或无需执行。 |
+| ? 待确认 | 已提交但结果不明确，只允许读回核实。 |
+| · 未处理 | 尚未执行，不计入成功。 |
 
-执行过程中，Unsee 保留固定名单与处理状态。若提交后结果未知，先读回同一账号的状态，不重复提交确认；存在未决项时，不继续处理后续账号或作者。
+<a name="coverage"></a>
 
-**当前进度：** 云浏览器拉黑与名单续跑已有实际任务记录。新版崩溃恢复机制的线上验收尚未完成，仍处于开发验证阶段。
+## 覆盖范围与开发进度
+
+- **扫描上限：** 单次最多 1,000 条可见评论及回复。网页显示的评论总数与实际可见条数分开记录。
+- **覆盖检查：** 若达到上限、列表加载不完整或评论归属不清，停止在扫描或复核阶段。
+- **执行顺序：** 存在待确认的账号时，不能继续后续账号或作者；结果不明确时读回同一账号，不重复提交确认。
+
+> [!NOTE]
+> 云浏览器拉黑和按冻结名单续跑已有真实任务记录。最新版崩溃恢复机制仍处于开发验证阶段，尚未完成线上验收。
+
+<a name="integration"></a>
 
 ## Agent 接入
 
-Unsee 使用 Agent 已有、获授权且登录抖音的云浏览器，通过其支持的浏览器工具运行。无需另启浏览器、复制 Cookie 或使用个人电脑。
+Unsee 运行在 Agent 已有、获授权且登录抖音的云浏览器中，通过宿主支持的浏览器工具工作。无需另启浏览器、复制 Cookie 或使用个人电脑。
 
-接入端需要加载对应版本的 JavaScript 辅助模块；持久批处理路径使用 Agent 云工作区中的 Node.js 24 与内置 SQLite 保存运行记录。当前需要按宿主环境进行接入配置。
+| 运行组件 | 用途 |
+| :--- | :--- |
+| Agent 云浏览器 | 扫描评论、操作网页与读取结果 |
+| JavaScript 辅助模块 | 连接浏览器、校验目标、编排执行 |
+| Node.js 24 + SQLite | 持久批处理路径的运行记录与状态管理 |
 
-**[阅读云浏览器接入说明](https://github.com/le700/unsee/blob/feat/durable-native-host/docs/agent-cloud-browser.md)**
+**[↗ 阅读云浏览器接入说明](https://github.com/le700/unsee/blob/feat/durable-native-host/docs/agent-cloud-browser.md)**
 
-旧版 Python CLI 属于独立开发路径，与上述云浏览器接入流程分开。
+接入需要根据宿主环境配置。旧版 Python CLI 属于独立开发路径，不适用上述云浏览器接入流程。
 
 云浏览器实现位于 [开发分支](https://github.com/le700/unsee/tree/feat/durable-native-host)；`main` 保留独立的 Python CLI。
+
+---
+
+<p align="center"><sub>UNSEE / 不见</sub></p>
