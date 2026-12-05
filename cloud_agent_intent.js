@@ -30,7 +30,7 @@ function unseeBuildIntentPrompt(scan, {target,criteria,protectProfiles=[]}={}) {
         (r.body.truncated!==undefined&&typeof r.body.truncated!=='boolean')) fail('intent_evidence_conflict');
     if(r.rowId!==null) ids.add(r.rowId);
     const snapshot={ref:r.ref,sender:r.sender,rowId:r.rowId,parentRef:r.parentRef,relation:r.relation,
-      ambiguous:r.ambiguous,kind:r.body.kind,text:r.body.text,truncated:r.body.truncated===true};
+      ambiguous:r.ambiguous,senderLabel:typeof r.senderLabel==='string'?r.senderLabel.slice(0,120):null,kind:r.body.kind,text:r.body.text,truncated:r.body.truncated===true};
     if(!authors.has(r.sender)) authors.set(r.sender,'a'+(authors.size+1));
     rows.set(r.ref,snapshot);
     const key=JSON.stringify([r.sender,r.body.text]);
@@ -69,7 +69,8 @@ function unseeBuildIntentPrompt(scan, {target,criteria,protectProfiles=[]}={}) {
     'Return only a JSON array of distinct reference strings, or [] if none qualify. No prose, URLs, or new identifiers.',
     JSON.stringify({criterion:criteria.trim(),comments:data})
   ].join('\n');
-  return Object.freeze({prompt, selectableCount:allowed.size, resolve(modelJson){
+  const comments=Object.freeze(data.map(d=>Object.freeze({...d,senderLabel:rows.get(d.ref).senderLabel})));
+  return Object.freeze({prompt, comments, selectableCount:allowed.size, resolve(modelJson){
     if(typeof modelJson!=='string'||modelJson.length>16000) fail('invalid_intent_model_output');
     let selected;try{selected=JSON.parse(modelJson);}catch(_){fail('invalid_intent_model_output');}
     if(!Array.isArray(selected)||selected.length>allowed.size||

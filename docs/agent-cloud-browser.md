@@ -71,3 +71,25 @@ passed. Read-only fixture inspection has observed the actual arrow between
 the speaker and reply recipient. A real test post rendered 33 rows at the
 confirmed end while showing a 116-comment badge. Report visible rows and the
 badge separately without inferring why any specific comments are absent.
+
+### One flow for Agent-selected accounts
+
+Load `cloud_agent_workflow.js` with the existing scan, intent, bridge, live-canary
+and batch-UI helpers. Open the user-supplied work in the cloud browser and call
+`unseePrepareSelection({workTab, viewerTab, profileTab}, request)`. The trusted
+request includes `runId`, the independently pinned `viewerHandle`, the user's
+`criteria`, explicit `includeAuthor` (boolean), and `protectProfiles` (array).
+The resulting object gives the Agent comment text, author labels, reply
+references, and the selection prompt. Preparation never changes the account.
+Use the Agent to select comment refs, not names or profile URLs. Do not send
+the corpus to another service.
+
+Call `prepared.execute(selectionJson, host, {runId, explicitlyAuthorized:true})`
+only after the user has authorized applying their criteria. The host supplies
+`journal(runId, command, payload)` backed by `cloud_agent_batch.mjs` and
+`isStopped()`. Unsee freezes the reviewed refs once, deduplicates by account,
+and runs the frozen roster. An explicitly included work author is appended
+last and cannot be reached while a previous confirmation is unresolved. The
+author flag is not part of the model's response. For a preview-only request,
+do not call execute. The scan uses the current 1,000-row evidence budget
+and does not turn a capped or incomplete scan into a write batch.

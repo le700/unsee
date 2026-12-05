@@ -14,7 +14,7 @@ const clean = value=>JSON.parse(JSON.stringify(value));
 export function buildManagedBatch(req, scan) {
   if (!req || !identifier(req.runId) || !work(req.target) || !account(req.viewerHandle) ||
       !['all','selected'].includes(req.mode) || typeof req.includeAuthor!=='boolean' ||
-      req.mode==='selected'&&req.includeAuthor || req.mode==='all'&&Object.hasOwn(req,'selection')) {
+      req.mode==='all'&&Object.hasOwn(req,'selection')) {
     throw Error('invalid_explicit_batch_request');
   }
   if (!scan || scan.target!==req.target || !profile(scan.author) ||
