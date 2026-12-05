@@ -91,6 +91,12 @@ async function unseeBoundedScan(tab, request, host = {}) {
       endMarker:leaves.some(e=>text(e)==='暂时没有更多评论'),scroll};
   });
   const canonicalPost = raw => {try{const u=new URL(raw);return u.origin===origin&&!u.username&&!u.password?origin+u.pathname.replace(/\/$/,''):null;}catch(_){return null;}};
+  const modalMatches = (raw, expected) => {
+    try {
+      const ids = new URL(raw).searchParams.getAll('modal_id');
+      return ids.length === 0 || (ids.length === 1 && ids[0] === expected.split('/').pop());
+    } catch (_) { return false; }
+  };
   const counts=keys=>{const m=new Map();for(const k of keys)m.set(k,(m.get(k)||0)+1);return m;};
   const diff=(a,b)=>{let n=0;for(const [k,v] of a)n+=Math.max(0,v-(b.get(k)||0));return n;};
   const remaining=()=>Date.now()-started<budgetMs&&samples<maxSamples;
@@ -98,6 +104,7 @@ async function unseeBoundedScan(tab, request, host = {}) {
     if(!remaining())return 'scan_budget_exhausted';
     let s;try{s=await read();}catch(_){return 'host_dom_query_failed';} samples++;
     if(!s||canonicalPost(s.href)!==initial.target){identityValid=false;return 'target_changed';}
+    if(!modalMatches(s.href,initial.target)){identityValid=false;return 'modal_id_mismatch';}
     if(s.risk)return 'platform_or_login_guard';
     if(!Array.isArray(s.authorUrls)){identityValid=false;return 'invalid_author_snapshot';}
     const ids=new Set(s.authorUrls.map(profile));
