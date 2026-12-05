@@ -18,14 +18,9 @@
   <a href="#integration">Integration</a>
 </p>
 
-<table align="center">
-  <tr>
-    <td align="center"><strong>▣</strong> Video &amp; photo posts</td>
-    <td align="center"><strong>↳</strong> Threaded replies</td>
-    <td align="center"><strong>◇</strong> AI filtering</td>
-    <td align="center"><strong>✓</strong> Verified outcomes</td>
-  </tr>
-</table>
+<p align="center">
+  <img src="assets/unsee-brand.svg" width="960" alt="Unsee — Less noise. More control. Post links, threaded replies, AI filtering, verified results.">
+</p>
 
 ---
 
@@ -37,28 +32,22 @@
 >
 > Block commenters who make direct personal attacks on this post. Leave ordinary disagreements alone.
 
-<table>
-  <thead>
-    <tr><th>COMMENT THREAD</th><th>DECISION</th></tr>
-  </thead>
-  <tbody>
-    <tr><td><strong>GrayGrid_demo</strong><br>I disagree with this take.</td><td>○ Keep</td></tr>
-    <tr><td>↳ <strong>SilverDot_demo</strong> replying to GrayGrid_demo<br>You're an idiot.</td><td><strong>● Add to block list</strong></td></tr>
-    <tr><td><strong>SoftMist_demo</strong><br>Is there another explanation?</td><td>○ Keep</td></tr>
-  </tbody>
-</table>
+<p align="center">
+  <img src="assets/unsee-demo.en.svg" width="960" alt="Illustrative workflow: three fictional comments, one direct personal attack selected, one confirmed block, zero pending.">
+</p>
 
-```text
-UNSEE / RUN SUMMARY
-─────────────────────────────────
-SCAN       Visible comments     3
-SELECT     Matching accounts    1
-VERIFY     Confirmed blocks     1
-PENDING    Awaiting readback    0
-─────────────────────────────────
-```
+<sub>Conceptual illustration of the workflow; not a live product screenshot. All comments, usernames and results are fictional.</sub>
 
-<sub>Illustrative example. All comments, usernames and results are fictional.</sub>
+<details>
+<summary>Text version of the demonstration</summary>
+
+- GrayGrid_demo: I disagree with this take. — Keep.
+- SilverDot_demo replies to GrayGrid_demo: You're an idiot. — Select.
+- SoftMist_demo: Is there another explanation? — Keep.
+
+Illustrative result: 3 visible comments, 1 matching account, 1 confirmed block, 0 pending.
+
+</details>
 
 <a name="workflow"></a>
 
@@ -94,13 +83,9 @@ Both modes exclude the post creator by default. The creator is added last only a
 
 ## Real-world results
 
-<table align="center">
-  <tr>
-    <td align="center" width="33%"><sub>SCAN</sub><h2>752</h2>Visible comments</td>
-    <td align="center" width="33%"><sub>SELECT</sub><h2>17 + 1</h2>Matching accounts + creator</td>
-    <td align="center" width="33%"><sub>VERIFY</sub><h2>18 / 18</h2>Confirmed blocks</td>
-  </tr>
-</table>
+<p align="center">
+  <img src="assets/unsee-results.svg" width="960" alt="Field test: 752 visible comments, 17 matching accounts plus the creator, 18 out of 18 confirmed blocks.">
+</p>
 
 In a real Agent cloud-browser run, Unsee collected 752 visible comments. The Agent identified 17 matching commenter accounts, and the post creator was added last at the user's request. Execution was interrupted and later resumed using the frozen list. All 18 blocks were ultimately confirmed.
 
@@ -145,4 +130,4 @@ The cloud-browser implementation is on the [development branch](https://github.c
 
 ---
 
-<p align="center"><sub>UNSEE / 不见</sub></p>
+<p align="center"><sub>UNSEE / 不见 · LESS NOISE. MORE CONTROL.</sub></p>
