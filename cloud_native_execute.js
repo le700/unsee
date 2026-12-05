@@ -61,7 +61,14 @@ async function unseeRun(tab, request, host = {}) {
         blocked=status.some(e=>/^你已经拉黑对方[，,]\s*无法查看其作品[！!。]?$/.test(text(e)));
         const buttons=all(root,ctl).filter(e=>!e.closest(excluded)&&!e.closest('[role="dialog"],dialog,.modal-pannel'));
         let m=buttons.filter(e=>/^(更多|更多操作|更多设置|…|⋯|\.\.\.)$/.test(text(e))||/^(更多|更多操作|更多设置)$/.test(e.getAttribute('aria-label')||e.getAttribute('title')||'')||e.matches('[data-e2e="user-more"],[data-e2e="profile-more"],[data-e2e="user-more-button"],[data-e2e="user-action-more"]'));
-        if(!m.length)m=buttons.filter(dot);
+        if(!m.length)m=buttons.filter(e=>{
+          if(dot(e))return true;
+          // Profile UI variant observed in the authorized web client: a compact
+          // unlabeled horizontal-ellipsis SVG, not three separate SVG circles.
+          if(!e.matches('button.VDBpHQxP')||text(e)||e.getAttribute('aria-label'))return false;
+          const icons=[...e.querySelectorAll('svg')].filter(s=>vis(s));
+          return icons.length===1&&icons[0].getAttribute('viewBox')?.trim().split(/[ ,]+/).join(' ')==='0 0 12 4'&&icons[0].querySelectorAll('path').length===1;
+        });
         more=spec(m,root,'更多');
         const menus=all(document,'[role="menu"],.semi-dropdown-menu').filter(e=>!e.closest(excluded)&&!e.closest('[role="dialog"],dialog,.modal-pannel'));
         const options=[...new Set([...exact(root,'拉黑'),...menus.flatMap(e=>exact(e,'拉黑'))])];
