@@ -12,11 +12,17 @@ async function unseeCaptureCloudComments(tab, target, options={}) {
   const sliceMs=options.sliceMs??10000, maxActions=options.maxSliceActions??4;
   if(!Number.isSafeInteger(sliceMs)||sliceMs<1||sliceMs>15000||
      !Number.isSafeInteger(maxActions)||maxActions<1||maxActions>8)throw Error('invalid_capture_slice');
+  const maxSamples=options.maxSliceSamples??32;
+  if(!Number.isSafeInteger(maxSamples)||maxSamples<1||maxSamples>32)throw Error('invalid_capture_slice');
   let actions=0,samples=0;
   const root='[data-e2e="comment-list"],.comment-mainContent';
   const item='[data-e2e="comment-item"],.comment-item';
   const roots=tab.playwright.locator(root).filter({visible:true});
   if (!await roots.count()) {
+    const gated=await tab.playwright.evaluate(()=>[...document.querySelectorAll('[role="alert"],[role="dialog"],dialog,iframe[title]')].some(e=>
+      e.getClientRects().length&&!e.closest('[hidden],[aria-hidden="true"]')&&getComputedStyle(e).visibility==='visible'&&
+      /安全验证|验证码|请完成验证|滑块验证|操作频繁|访问过于频繁|请先登录|访问受限|拒绝访问|请求被拒绝/.test(e.innerText||e.title||'')));
+    if(gated)throw Error('site_restriction_visible');
     const badge=tab.playwright.getByText(/^评论\s*[(（][\d.]+万?[)）]$/).filter({visible:true});
     if (await badge.count()!==1) throw Error('comment_entry_unavailable');
     await badge.click({timeout:5000});actions++;
@@ -43,7 +49,7 @@ async function unseeCaptureCloudComments(tab, target, options={}) {
   let author=saved?.author??null,sample,phase='sample',stable=state?.stable??0,
     lastSignature=state?.lastSignature??'',capped=false,reason='slice_paused';
   let checkingResume=!!state, replayFloor=state?.replayFloor??null;
-  let witnesses=state?.witnesses??[];
+  let witnesses=[...(state?.witnesses??[])];
 
   let timedOut=false;
   if(explicit&&verified===maxComments){rewind();auditing=true;auditGoal='requested_comment_limit';}
@@ -160,7 +166,7 @@ async function unseeCaptureCloudComments(tab, target, options={}) {
       return {source:location.href,authors,entries,count:count===undefined?null:Number(count),replies:button?1:0,
         cursor:path,button,visited,
         position:point&&panel.contains(document.elementFromPoint(...point))?{point,top:panel.scrollTop,max:panel.scrollHeight-panel.clientHeight}:null,
-        gate:all(document,'[role="alert"],[role="dialog"],dialog').some(e=>/安全验证|验证码|操作频繁|请先登录|访问受限/.test(e.innerText)),
+        gate:all(document,'[role="alert"],[role="dialog"],dialog,iframe[title]').some(e=>/安全验证|验证码|请完成验证|滑块验证|操作频繁|访问过于频繁|请先登录|访问受限|拒绝访问|请求被拒绝/.test(e.innerText||e.title||'')),
         busy,end};
     },{root,item,cursor,anchor,checks:checkingResume?witnesses.map(w=>{
       const row=rows[Number(w.ref.slice(1))-1];
@@ -174,7 +180,7 @@ async function unseeCaptureCloudComments(tab, target, options={}) {
     rewind();
   }
   try { while(true) {
-    if(sample&&(Date.now()-started>=sliceMs||actions>=maxActions||samples>=32))break;
+    if(sample&&(Date.now()-started>=sliceMs||actions>=maxActions||samples>=maxSamples))break;
     phase='sample';
     if(await tab.url()!==target) throw Error('comment_source_changed');
     const next=await capture();
@@ -187,6 +193,8 @@ async function unseeCaptureCloudComments(tab, target, options={}) {
     if(sample.authors.length!==1||!P.test(sample.authors[0])||
        (author!==null&&author!==sample.authors[0])) throw Error('comment_author_unverified');
     author=sample.authors[0];
+    if(options.reuseCompletedScan===true&&['observed_end_marker','requested_comment_limit'].includes(saved?.stopReason))
+      return saved;
     if(sample.count!==null)counts.add(sample.count);
     for(const r of sample.entries){
       if(!P.test(r.sender)||(!r.body?.text?.trim()&&r.body?.kind!=='media_only'))throw Error('comment_row_unverified');
@@ -225,6 +233,8 @@ async function unseeCaptureCloudComments(tab, target, options={}) {
     }
     if(!sample.replies&&cursor.length)continue;
     if(!sample.replies&&!sample.position){reason='comment_scroll_unavailable';break;}
+    // Revisit descendants if the browser loses an expansion acknowledgement.
+    cursor=anchor?[...anchor.path,0]:null;
     if(Date.now()-started>=sliceMs||actions>=maxActions)break;
     const signature=JSON.stringify([verified,anchor,sample.position?.top,sample.position?.max,sample.replies,sample.busy]);
     stable=lastSignature===signature?stable+1:0;
@@ -242,9 +252,6 @@ async function unseeCaptureCloudComments(tab, target, options={}) {
       if(typeof tab.scroll!=='function')throw Error('cloud_tab_scroll_unavailable');
       await tab.scroll(sample.position.point,'down',explicit?6:0.9);
     }
-    // Newly revealed replies/rows follow the last observed row. Re-read
-    // its descendants, never its body, before advancing to the next sibling.
-    cursor=anchor?[...anchor.path,0]:null;
   } } catch(error) {
     if(!/renderer crashed|runtime\.evaluate timed out|page\.enable timed out/i.test(String(error))||!sample||!author)throw error;
     timedOut=/runtime\.evaluate timed out/i.test(String(error));

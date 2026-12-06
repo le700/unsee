@@ -115,6 +115,85 @@ as context only. Every batch needs an answer even if there are no matches.
 The journal freezes one globally deduplicated queue after validation,
 with the author last if requested.
 
+### Cloud computer disk capture
+
+In a cloud checkout with Node 24, Playwright and Chromium, run the offline acceptance entry:
+
+```bash
+UNSEE_TEST_CHROMIUM=/usr/bin/chromium node --test tests/test_cloud_disk_capture.mjs
+```
+
+If the checkout has no Playwright package, install the fixture dependency with
+`npm install --no-save --no-package-lock playwright@1.57.0`. The fixture
+intercepts the platform URLs locally. It starts new browser workers and new
+journal server processes against the same private directory and checks the
+final 10,000 IDs, reply parent, prompt batches and author-last roster.
+
+For the managed browser, put the existing selection request in `request.json`
+on the **cloud computer**. Set the actual verified viewer handle, canonical
+target, criteria, run ID, author option, protection list and optional
+`maxComments`. Keep the same private state directory across restarts.
+
+```bash
+node cloud_agent_disk_host.mjs /workspace/unsee-state request.json
+```
+
+Leave this terminal process running. Its JSON output contains a private
+loopback URL. Open that exact URL in a separate managed browser tab on the
+same cloud computer. Load `cloud_agent_disk_bridge.js` alongside the usual
+versioned managed workflow sources. With the documented browser handles for
+the work, viewer and journal tabs, run in the browser tool's JS session:
+
+```js
+const capture = unseeOpenDiskCapture(tabs, journalTab, journalURL);
+const result = await capture.next();
+```
+
+Run **one** `capture.next()` per browser-tool invocation. Retain `capture`
+in that session. A `slice_paused` receipt includes the committed revision and
+distinct count. On `restoring_checkpoint`, call again to finish copying the
+next disk chunks; this phase does not read comments. A completed result has
+`coverage` and the usual selection prompts. The disk service handles capture
+only. Existing authorized execution can use `unseeOpenDiskCapture(tabs,
+journalTab, journalURL, executionHost)` and pass `capture.host` to
+`result.execute`; the existing execution host must use this run's journal.
+
+The service binds only to 127.0.0.1. The normal UI form accepts one bounded
+delta with its base revision; SQLite commits rows, parent links and audit
+position in one transaction before returning a receipt. A lost acknowledgement
+is resolved by reading the disk revision. The browser's cached copy can be
+discarded. After a tool reset, recreate the capture object. After a service
+restart reopen the newly printed private URL with the same directory and
+request. To inspect just the disk-backed receipt from a second terminal:
+
+```bash
+node cloud_agent_disk_host.mjs /workspace/unsee-state request.json status
+```
+
+**Separate browser and terminal hosts.** If the managed browser cannot open
+the cloud computer's loopback page, use the tool-result relay. It requires no
+network connection between those hosts. Load the same JS helpers and create
+`const relay = unseeOpenDiskRelay(tabs)` in the managed browser tool.
+
+1. Run the `status` command above. Pass its JSON object to
+   `await relay.next(receipt)` for one browser-tool invocation.
+2. For `needs_disk_commit`, transfer only the returned `packet` as literal
+   JSON on stdin to the command below. Use a structured stdin argument or a
+   private JSON file; keep comment text out of shell command strings.
+   Pass the successful command's JSON output to `relay.accept(receipt)`.
+   Use that receipt on the next invocation. A pending packet is not a saved
+   count. Repeating the identical commit after a lost acknowledgement is safe.
+3. For `needs_disk_part`, run the second command below with the returned part
+   and revision. Pass its entire JSON result to `relay.next(partResult)`.
+   After memory loss, recreate the relay and start from disk `status`.
+   If competing commits conflict, reload the disk receipt. Stop on a gate
+   or changed evidence. Only a completed preparation exposes selection.
+
+```bash
+node cloud_agent_disk_host.mjs /workspace/unsee-state request.json commit < packet.json
+node cloud_agent_disk_host.mjs /workspace/unsee-state request.json part PART REVISION
+```
+
 ### Recovery in the Agent's cloud browser
 
 Load `cloud_agent_comment_capture.js` for the live scan, and bind the

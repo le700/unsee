@@ -36,7 +36,9 @@ async function unseePrepareSelection(inputTabs, request, recovery={}) {
     if(snapshot.target!==target||snapshot.maxComments!==maxComments||(author&&snapshot.author!==author))throw Error('scan_checkpoint_source_changed');
     author=snapshot.author;
   };
-  const scanOptions={maxComments,sliceMs:recovery.sliceMs,maxSliceActions:recovery.maxSliceActions,resume:saved?.snapshot,checkpoint:async(snapshot,metrics)=>{
+  const scanOptions={maxComments,sliceMs:recovery.sliceMs,maxSliceActions:recovery.maxSliceActions,
+    maxSliceSamples:recovery.maxSliceSamples,reuseCompletedScan:durable&&recovery.reuseCompletedScan===true,
+    resume:saved?.snapshot,checkpoint:async(snapshot,metrics)=>{
     pin(snapshot);
     scanOptions.resume=snapshot;
     if(durable){
