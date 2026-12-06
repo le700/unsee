@@ -28,6 +28,16 @@ if(process.argv[2]==='dot-capture-cell'){
   const source=readFileSync(new URL('../cloud_agent_breadth_preview.mjs',import.meta.url),'utf8')
     .replace('export async function unseeBreadthPreview','async function unseeBreadthPreview');
   process.stdout.write([cells[0],source,readFileSync(new URL('dot-checkpoint.js',import.meta.url),'utf8')].join('\n'));
+}else if(process.argv[2]==='dot-batch-cell'){
+  const read=file=>readFileSync(new URL('../'+file,import.meta.url),'utf8');
+  const state=read('cloud_agent_batch.mjs')
+    .slice(0,read('cloud_agent_batch.mjs').indexOf('export function withBatchJournal'))
+    .replace(/^import .*;\n/gm,'').replaceAll('export function ','function ');
+  const n=Number(process.argv[3]);
+  const parts=[cells[0],read('cloud_agent_live_canary.js'),read('cloud_agent_batch_ui.js'),
+    read('cloud_agent_workflow.js'),read('cua/dot-checkpoint.js'),state,read('cua/dot-batch.js')];
+  if(!Number.isInteger(n)||n<1||n>parts.length)throw Error('dot-batch-cell must be 1 through 7');
+  process.stdout.write(parts[n-1]+'\n');
 }else if(process.argv[2]==='editor-cell'){
   const extras=['cloud_agent_live_canary.js','cloud_agent_batch_ui.js','cloud_agent_workflow.js','cloud_agent_disk_bridge.js','cua/editor.js'];
   const n=Number(process.argv[3]);

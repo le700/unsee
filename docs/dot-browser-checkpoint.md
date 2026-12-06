@@ -43,3 +43,18 @@ const counts = await flow.run({replyActions: 80});
 未重新渲染的楼层不会被判为失效：每次最多向下检查 16 次，其余留待续跑。
 正式扫描、筛选和拉黑接口仍沿用原证据格式。这里只提供
 `partial_preview`，即使暂时没有可见展开控件，也不判定回复已读完。
+
+## 独立的 Dot 批量执行入口
+
+运行 `node cua/build.mjs dot-batch-cell N`（N 为 1–7，按顺序），在受支持的 CUA
+会话中加载静态声明。绑定现有作品页、自身抖音号核验页、执行器专用主页标签和
+所有者私有的断点页。四个标签必须不同。用 `unseeDotManagedExecution(tabs, request,
+checkpointTab, checkpointUrl)` 构造执行器；request 含 `runId`、`target`、`viewerHandle`。
+仅在用户明确授权的同一任务中，调用
+`start(batchRequest, formalScan, {runId, explicitlyAuthorized:true})`；
+如中断，使用同一绑定调用 `resume(authorization)`，不要重建名单。
+
+`batchRequest` 和 `formalScan` 使用原批处理契约。不得将 `partial_preview` 转为
+正式扫描结果，也不把人工操作计作执行成功。名单、发送意图与回读结果独立于
+采集断点保存。提交原生确认前，必须读回刚保存的记录；未知结果只读回，不重发。
+作者仅在明确纳入时进入名单末尾。若账号、作品、证据或持久化不匹配，停止，不退回手动点击。
