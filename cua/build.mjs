@@ -24,6 +24,10 @@ if(process.argv[2]==='dot-capture-cell'){
   const source=readFileSync(new URL('../cloud_agent_capture_scheduler.mjs',import.meta.url),'utf8')
     .replace('export async function runCaptureSlices','async function runCaptureSlices');
   process.stdout.write([source,readFileSync(new URL('dot-checkpoint.js',import.meta.url),'utf8')].join('\n'));
+}else if(process.argv[2]==='breadth-preview-cell'){
+  const source=readFileSync(new URL('../cloud_agent_breadth_preview.mjs',import.meta.url),'utf8')
+    .replace('export async function unseeBreadthPreview','async function unseeBreadthPreview');
+  process.stdout.write([cells[0],source,readFileSync(new URL('dot-checkpoint.js',import.meta.url),'utf8')].join('\n'));
 }else if(process.argv[2]==='editor-cell'){
   const extras=['cloud_agent_live_canary.js','cloud_agent_batch_ui.js','cloud_agent_workflow.js','cloud_agent_disk_bridge.js','cua/editor.js'];
   const n=Number(process.argv[3]);

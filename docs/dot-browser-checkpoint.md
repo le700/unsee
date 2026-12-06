@@ -24,3 +24,25 @@
 站点限制、持久化错误，不自动重试整个任务。仍使用原有覆盖核验逻辑；
 评论数达到目标但二次校验未通过，不能筛选或执行。此分支只覆盖只读采集
 调度，独立工具调用之间的无人值守唤醒与真实帖吞吐量尚未验收。
+
+## 主评论优先的只读预览（实验）
+
+`node cua/build.mjs breadth-preview-cell` 输出静态声明。仅对已打开的
+原作品使用，仍调用现有账号预检；断点 ID 和绑定必须与正式遍历分开。
+
+```js
+const journal = unseeDotCheckpoint(checkpointTab, checkpointUrl, previewId,
+  JSON.stringify([target, viewerHandle, "breadth-preview-v1"]));
+const resume = await journal.load();
+const counts = await unseeBreadthPreview({
+  tab: workTab, target, resume,
+  preflight: async () => (await unseeAgentPreflight(workTab, viewerTab, {target, viewerHandle})).viewerPinned,
+  save: snapshot => journal.save(snapshot),
+  topLimit: 1000, replyActions: 80
+});
+```
+
+先记录已经呈现在网页里的主评论及有展开入口的楼层，再轮转处理楼层，
+每次只展开一页；拿不到同一楼层的身份或新回复时，移出本轮并标为待复查。
+正式扫描、筛选和拉黑接口仍沿用原证据格式。这里只提供
+`partial_preview`，即使暂时没有可见展开控件，也不判定回复已读完。
