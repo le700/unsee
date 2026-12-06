@@ -128,3 +128,48 @@ test('terminal handoff emits directly submittable CUA calls and treats receipt c
   }
   assert.fail('terminal handoff did not reach ready');
 });
+test('static relay reads an offline Chromium thread using only managed tab operations',async t=>{
+  const {chromium}=await import('playwright');
+  const browser=await chromium.launch({executablePath:process.env.UNSEE_TEST_CHROMIUM||undefined});
+  t.after(()=>browser.close());
+  const context=await browser.newContext();
+  const target='https://www.douyin.com/video/1',self='https://www.douyin.com/user/self';
+  const row=i=>'<article class="comment-item"><a href="/user/p'+i+'">Speaker</a>'+
+    '<span data-e2e="comment-text">synthetic '+i+'</span><span data-e2e="video-comment-more"><i id="tooltip_'+i+'">menu</i></span>';
+  await context.route('**/*',r=>{
+    const url=r.request().url();
+    if(url===target)return r.fulfill({contentType:'text/html; charset=utf-8',body:
+      '<a data-e2e="video-author" href="/user/fixtureauthor">Author</a><div class="comment-mainContent">'+
+      row(1)+row(2)+'</article></article><p>暂时没有更多评论</p></div>'});
+    if(url===self)return r.fulfill({contentType:'text/html; charset=utf-8',body:'<div data-e2e="user-info"><span>抖音号：fixture</span></div>'});
+    return r.abort();
+  });
+  await context.addInitScript(()=>Object.defineProperty(window,'performance',{value:undefined}));
+  const work=await context.newPage(),viewer=await context.newPage();
+  await Promise.all([work.goto(target),viewer.goto(self)]);
+  const managed=(page,id)=>Object.freeze({id,url:()=>page.url(),playwright:Object.freeze({
+    locator:s=>page.locator(s),
+    async evaluate(fn,input){
+      const before=await page.content();
+      const result=await page.evaluate(fn,input);
+      assert.equal(await page.content(),before);
+      return result;
+    }
+  })});
+  const ctx=createContext({},{codeGeneration:{strings:false,wasm:false}});
+  runInContext(bundle,ctx);
+  const session=ctx.unseeCuaSession(managed(work,'work'),managed(viewer,'viewer'));
+  const host=cli(t,2);let receipt=host('status');
+  for(let n=0;n<8;n++){
+    const answer=await session.step(receipt);
+    if(answer.status==='ready'){
+      assert.equal(answer.observedComments,2);
+      const data=JSON.parse(session.prompt(0).split('\n').at(-1));
+      assert.equal(data.comments[1].replyTo,'c1');
+      assert.equal(answer.revision,2);
+      assert.equal(typeof session.execute,'undefined');return;
+    }
+    for(let i=0;i<answer.total;i++)receipt=host('piece',[],session.piece(i));
+  }
+  assert.fail('Chromium fixture did not finish');
+});

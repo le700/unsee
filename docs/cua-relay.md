@@ -30,10 +30,11 @@
    node cloud_agent_disk_host.mjs "$unsee_state" cua/demo-request.json status
    ```
 
-在合成回归中重放上述逻辑：
+只重放最小流程（Node 24）或运行完整套件（另需 Playwright 和 Chromium）：
 
 ```bash
-node --test tests/test_cua_static_relay.mjs
+node --test --test-name-pattern='two CUA capture steps|terminal handoff' tests/test_cua_static_relay.mjs
+UNSEE_TEST_CHROMIUM=/usr/bin/chromium node --test tests/test_cua_static_relay.mjs
 ```
 
 ## 已授权工作页
@@ -57,4 +58,5 @@ CUA 会话丢失后，重新加载静态声明、绑定标签，用相同请求�
 - 加载一次源码后，正常运行的固定开销是初始宿主 `status` 一次和最后 CUA 消费终态回执一次。
 - 默认每片装入最多 1,600 个 ASCII 字符。若已验证工具能完整返回更大结果，可在创建会话时传第三个参数，例如 `{pieceChars:8000}`（范围 256–16,000）。有效载荷之外另加索引、校验值等 JSON 元数据。若有 K 片，则该批花费 K 次 CUA 工具调用和 K 次宿主工具调用。第一片携带在采集调用返回值中。审核批次也需要落盘。中文及非 ASCII 正文的转义会增加片数。
 - 一条短合成评论经过采集和复核，两批各一片。运行阶段合计 **3 次 CUA + 3 次宿主**，另计启动源码及绑定标签。恢复 P 个快照片额外需要 P 次宿主和 P 次 CUA 调用。大列表的实际总量取决于正文、页面展开及恢复情况。
+- 默认片长下，10,000 条短 ASCII 合成评论的受限接口回归实际用了 **714 个采集或复核批次、2,853 个数据片、2,854 次 CUA 方法调用和 2,854 次宿主 CLI 调用**。每片均交给独立云终端进程。这个数值来自离线测试驱动；真实 CUA 工具实跑的是上面的一条评论演练。两端仍需逐片交接，不能把万条离线结果当作托管现场吞吐量。
 - 传输中断后，可从相同目录和请求再次运行 `--start`。仅 `revision` 已推进的磁盘回执能证明一批已提交。`piece_saved` 只表示一个片段已经暂存。
