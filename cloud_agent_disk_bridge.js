@@ -81,6 +81,10 @@ function unseeDiskPacket(cache,snapshot,metrics,revision,binding){
 // The controller passes ordinary tool results to the host CLI over stdin.
 // A pending packet has no execution method and cannot advance the scanner.
 function unseeOpenDiskRelay(tabs,executionHost={}){
+  return unseeCreateDiskRelay(tabs,executionHost,unseePrepareSelection);
+}
+
+function unseeCreateDiskRelay(tabs,executionHost,prepare){
   let meta=null,cache=null,rev=-1,parts=[],pending=null,active=false;
   function accept(receipt){
     if(active||!pending||receipt.requestId!==pending.packet.requestId||receipt.binding!==meta.binding||receipt.revision!==rev+1||
@@ -118,7 +122,7 @@ function unseeOpenDiskRelay(tabs,executionHost={}){
         }
       }
       if(!pending){
-        try{return await unseePrepareSelection(tabs,receipt.request,host);}
+        try{return await prepare(tabs,receipt.request,host);}
         catch(e){if(!pending||e.message!=='disk_commit_pending')throw e;}
       }
       return {status:'needs_disk_commit',packet:pending.packet};

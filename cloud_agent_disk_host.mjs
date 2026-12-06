@@ -3,6 +3,7 @@
 import {createServer} from 'node:http';
 import {createHash,randomBytes} from 'node:crypto';
 import {readFileSync} from 'node:fs';
+import {unseePieceChecksum} from './cua/checksum.mjs';
 import {withBatchJournal} from './cloud_agent_batch.mjs';
 
 const [folder,requestFile,mode='0',partNumber,expectedRevision]=process.argv.slice(2);
@@ -49,17 +50,33 @@ function receipt(saved){
   return {binding,request,revision:revision(saved),requestId:saved?.metrics?.hostRequestId??null,rows:saved?.snapshot.commentEvidence.rows.length??0,
     stopReason:saved?.snapshot.stopReason??null,verified:saved?.snapshot.captureState?.verified??0};
 }
-function restorePart(saved,part,rev){
+function restorePart(saved,part,rev,size=chunkSize){
   if(!saved||rev!==String(revision(saved))||!Number.isSafeInteger(part)||part<0)throw Error('disk_restore_conflict');
   const json=JSON.stringify(saved.snapshot);
-  if(part*chunkSize>=json.length)throw Error('disk_restore_offset');
-  return {part,parts:Math.ceil(json.length/chunkSize),chunk:json.slice(part*chunkSize,(part+1)*chunkSize)};
+  if(part*size>=json.length)throw Error('disk_restore_offset');
+  return {part,parts:Math.ceil(json.length/size),chunk:json.slice(part*size,(part+1)*size)};
 }
-if(['status','part','commit'].includes(mode)){
+if(['status','part','part-wire','commit','piece'].includes(mode)){
   const output=withBatchJournal(folder,viewerHandle,j=>{
+    if(mode==='piece'){
+      const p=JSON.parse(readFileSync(0,'utf8'));
+      const saved=load(j),rev=revision(saved);
+      if(!Number.isSafeInteger(p.base)||p.base<0||p.binding!==binding||typeof p.requestId!=='string'||!/^[-a-z0-9]{1,100}$/.test(p.requestId)||
+         !Number.isSafeInteger(p.total)||p.total<1||p.total>4096||!Number.isSafeInteger(p.index)||
+         p.index<0||p.index>=p.total||typeof p.chunk!=='string'||!p.chunk.length||p.chunk.length>16000)
+        throw Error('invalid_capture_piece');
+      if(p.checksum!==undefined&&p.checksum!==unseePieceChecksum(p.chunk))throw Error('capture_piece_checksum');
+      if(rev===p.base+1&&saved.metrics?.hostRequestId===p.requestId)return receipt(saved);
+      if(rev!==p.base)throw Error('disk_revision_conflict');
+      const packet=j.stageCapturePiece(runId,p);
+      if(!packet)return {status:'piece_saved',base:rev,index:p.index,total:p.total,requestId:p.requestId};
+      if(packet.requestId!==p.requestId||packet.binding!==p.binding||packet.base!==rev)throw Error('disk_packet_invalid');
+      commit(j,packet);
+      j.clearCapturePieces(runId,rev);
+    }
     if(mode==='commit')commit(j,JSON.parse(readFileSync(0,'utf8')));
     const saved=load(j);
-    return {...receipt(saved),...(mode==='part'?restorePart(saved,Number(partNumber),expectedRevision):{})};
+    return {...receipt(saved),...(mode.startsWith('part')?restorePart(saved,Number(partNumber),expectedRevision,mode==='part-wire'?1000:chunkSize):{})};
   });
   await new Promise(done=>process.stdout.write(JSON.stringify(output)+'\n',done));
   process.exit(0);

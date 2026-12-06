@@ -1,5 +1,7 @@
 # Managed Agent cloud browser
 
+For an isolated CUA browser, use the [static no-network relay and synthetic walkthrough](cua-relay.md).
+
 Use the Agent's existing signed-in cloud browser through its documented browser
 tool. Do not start a separate Playwright browser, access a personal computer,
 copy credentials or cookies, use private site endpoints, or bypass browser rules.

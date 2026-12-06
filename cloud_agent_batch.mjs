@@ -121,6 +121,22 @@ export function withBatchJournal(folder, viewerHandle, fn) {
     const key=createHash('sha256').update(viewerHandle).digest('hex');
     db.exec('CREATE TABLE IF NOT EXISTS scan_checkpoints (id TEXT PRIMARY KEY, viewer TEXT NOT NULL, record TEXT NOT NULL) STRICT');
     const result=fn({
+      stageCapturePiece(id,part) {
+        db.exec('CREATE TABLE IF NOT EXISTS capture_pieces (run TEXT, viewer TEXT, binding TEXT, base INTEGER, packet TEXT, idx INTEGER, total INTEGER, chunk TEXT, PRIMARY KEY(run,viewer,binding,base,packet,idx)) STRICT');
+        const keys=[id,key,part.binding,part.base,part.requestId];
+        const scope='run=? AND viewer=? AND binding=? AND base=? AND packet=?';
+        db.prepare('INSERT OR IGNORE INTO capture_pieces VALUES (?,?,?,?,?,?,?,?)').run(...keys,part.index,part.total,part.chunk);
+        const stored=db.prepare('SELECT idx,total,chunk FROM capture_pieces WHERE '+scope+' AND idx=?').get(...keys,part.index);
+        if(stored.total!==part.total||stored.chunk!==part.chunk)throw Error('capture_piece_conflict');
+        const info=db.prepare('SELECT COUNT(*) AS n,MIN(total) AS lo,MAX(total) AS hi FROM capture_pieces WHERE '+scope).get(...keys);
+        if(info.lo!==part.total||info.hi!==part.total)throw Error('capture_piece_conflict');
+        if(info.n!==part.total)return null;
+        const chunks=db.prepare('SELECT chunk FROM capture_pieces WHERE '+scope+' ORDER BY idx').all(...keys);
+        return JSON.parse(chunks.map(r=>r.chunk).join(''));
+      },
+      clearCapturePieces(id,base) {
+        db.prepare('DELETE FROM capture_pieces WHERE run=? AND viewer=? AND base<=?').run(id,key,base);
+      },
       loadScan(id) {
         const item=db.prepare('SELECT viewer,record FROM scan_checkpoints WHERE id=?').get(id);
         if(item&&item.viewer!==key)throw Error('viewer_mismatch');

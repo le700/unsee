@@ -1,6 +1,10 @@
 /* Agent cloud-browser entry point. Load alongside the cloud comment capture, intent,
  * bridge, live-canary and batch-UI helpers. No code is injected into Douyin. */
-async function unseePrepareSelection(inputTabs, request, recovery={}) {
+function unseePrepareSelection(inputTabs, request, recovery={}) {
+  return unseePrepareCommentView(inputTabs,request,recovery,unseeAttachSelectionExecution);
+}
+
+async function unseePrepareCommentView(inputTabs, request, recovery={}, finish) {
   const tabs={...inputTabs};
   const post = /^https:\/\/www\.douyin\.com\/(note|video)\/\d+$/;
   const profile = /^https:\/\/www\.douyin\.com\/user\/(?!self$)[A-Za-z0-9_-]+$/;
@@ -76,10 +80,15 @@ async function unseePrepareSelection(inputTabs, request, recovery={}) {
   }
   if (scan.rowsRemovedObserved!==false) throw Error('comment_scan_not_ready');
   const view=unseeBuildIntentPrompt(scan,{target,criteria,protectProfiles,maxComments});
+  const prepared={target,observedComments:view.comments.length,authorIncluded:includeAuthor,
+    comments:view.comments,prompt:view.prompt,prompts:view.prompts,coverage:view.coverage};
+  if(!finish)return Object.freeze(prepared);
+  return finish(prepared,{tabs,view,scan,durable,recovery,runId,target,viewerHandle,includeAuthor,protectProfiles,maxComments});
+}
+
+function unseeAttachSelectionExecution(prepared,{tabs,view,scan,durable,recovery,runId,target,viewerHandle,includeAuthor,protectProfiles,maxComments}){
   let launched=false;
-  return Object.freeze({
-    target, observedComments:view.comments.length, authorIncluded:includeAuthor,
-    comments:view.comments, prompt:view.prompt, prompts:view.prompts, coverage:view.coverage,
+  return Object.freeze({...prepared,
     async execute(selectionJson, host, authorization) {
       if (!durable || host!==recovery || launched || authorization?.explicitlyAuthorized!==true || authorization.runId!==runId ||
           !tabs.profileTab || new Set([tabs.workTab.id,tabs.viewerTab.id,tabs.profileTab.id]).size!==3 ||
