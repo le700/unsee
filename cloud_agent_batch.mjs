@@ -17,35 +17,45 @@ export function buildManagedBatch(req, scan) {
       req.mode==='all'&&Object.hasOwn(req,'selection')) {
     throw Error('invalid_explicit_batch_request');
   }
-  if (!scan || scan.target!==req.target || !profile(scan.author) ||
-      scan.scanStatus!=='observed_end' || scan.stopReason!=='observed_end_marker' ||
-      scan.pendingLoadingRowsCurrent!==0 || scan.unresolvedRowsCurrent!==0 ||
-      scan.pendingReplyControls!==0 || scan.activeLoadingNow!==false ||
-      scan.rowsRemovedObserved!==false || scan.commentEvidence?.capped===true ||
-      !Array.isArray(scan.commentCandidates) || scan.commentCandidates.length>5000 ||
+  const explicit=req.maxComments!==undefined, limit=explicit?req.maxComments:1000;
+  if(!Number.isSafeInteger(limit)||limit<1||limit>20000||explicit&&req.mode!=='selected')
+    throw Error('invalid_max_comments');
+  const e=scan?.commentEvidence, rows=e?.rows;
+  const atLimit=explicit&&scan?.scanStatus==='bounded'&&scan.stopReason==='requested_comment_limit'&&
+    e?.capped===true&&rows?.length===limit;
+  const atEnd=scan?.scanStatus==='observed_end'&&scan.stopReason==='observed_end_marker'&&
+    scan.pendingLoadingRowsCurrent===0&&scan.unresolvedRowsCurrent===0&&
+    scan.pendingReplyControls===0&&scan.activeLoadingNow===false&&e?.capped===false;
+  if (!scan || scan.target!==req.target || !profile(scan.author) || scan.maxComments!==req.maxComments ||
+      (!atEnd&&!atLimit) || scan.rowsRemovedObserved!==false ||
+      !Array.isArray(scan.commentCandidates) || scan.commentCandidates.length>(explicit?limit:5000) ||
       scan.commentCandidates.some(u=>!profile(u))) throw Error('comment_scan_not_ready');
-  // The badge may include comments this signed-in viewer cannot see. The
-  // verified end of the web thread and resolvable rows define visible scope.
-  if (!Array.isArray(scan.commentEvidence?.rows) || scan.commentEvidence.capped!==false) {
-    throw Error('comment_evidence_missing_or_capped');
-  }
-  const coverage = { scope:'visible_to_current_account', observedRows:scan.commentEvidence.rows.length,
+  if (!Array.isArray(rows) || explicit&&(rows.length>limit||e.accountWrites!==0||
+      e.format!=='unsee-comment-evidence-v1'||e.coverage!=='observed_only')) throw Error('comment_evidence_invalid');
+  const coverage = { scope:atLimit?'requested_comment_limit':'visible_to_current_account', observedRows:rows.length,
+    ...(explicit?{maxComments:limit}:{}),
     displayedTotal:!scan.displayedCommentTotalChanged && Number.isSafeInteger(scan.displayedCommentTotal) &&
       scan.displayedCommentTotal>=0 ? scan.displayedCommentTotal : null };
   if (!Array.isArray(req.protectProfiles) || req.protectProfiles.some(u=>!profile(u))) throw Error('invalid_protection_list');
   const protect=new Set(req.protectProfiles);
   const observed=[...new Set(scan.commentCandidates)].filter(p=>p!==scan.author&&!protect.has(p));
-  const selected=new Set();
+  const observedSet=new Set(observed), selected=new Set();
   if (req.mode==='selected') {
-    const rows=scan.commentEvidence?.rows;
-    if (!Array.isArray(req.selection) || req.selection.length>1000 || !Array.isArray(rows) ||
-        scan.commentEvidence.capped!==false) throw Error('invalid_selection');
+    if (!Array.isArray(req.selection) || req.selection.length>limit) throw Error('invalid_selection');
+    const matches=new Map(), exact=new Map();
+    for(const r of rows){
+      if(r?.ambiguous!==false||r.body?.truncated||typeof r.body?.text!=='string')continue;
+      const group=JSON.stringify([r.sender,r.body.text]);
+      const exactKey=JSON.stringify([r.sender,r.body.text,r.rowId]);
+      matches.set(group,(matches.get(group)??0)+1);
+      exact.set(exactKey,(exact.get(exactKey)??0)+1);
+    }
     for (const x of req.selection) {
-      if (!x || !observed.includes(x.sender) || selected.has(x.sender) ||
+      if (!x || !observedSet.has(x.sender) || selected.has(x.sender) ||
           typeof x.text!=='string' || !x.text.trim() || x.text.length>5000 ||
           !(x.rowId===null || typeof x.rowId==='string'&&x.rowId.length>0&&x.rowId.length<=256) ||
-          rows.filter(r=>r.sender===x.sender && r.ambiguous===false && !r.body?.truncated &&
-            r.body?.text===x.text && (x.rowId===null || r.rowId===x.rowId)).length!==1) {
+          (x.rowId===null?matches.get(JSON.stringify([x.sender,x.text])):
+            exact.get(JSON.stringify([x.sender,x.text,x.rowId])))!==1) {
         throw Error('selection_evidence_mismatch');
       }
       selected.add(x.sender);
@@ -117,16 +127,17 @@ export function withBatchJournal(folder, viewerHandle, fn) {
         return item?JSON.parse(item.record):null;
       },
       saveScan(id,snapshot,metrics) {
+        const limit=snapshot?.maxComments===undefined?1000:snapshot.maxComments;
         if(!identifier(id)||!work(snapshot?.target)||!profile(snapshot.author)||
-          snapshot.commentEvidence?.accountWrites!==0||
-          !Array.isArray(snapshot.commentEvidence?.rows)||snapshot.commentEvidence.rows.length>1000||
+          !Number.isSafeInteger(limit)||limit<1||limit>20000||snapshot.commentEvidence?.accountWrites!==0||
+          !Array.isArray(snapshot.commentEvidence?.rows)||snapshot.commentEvidence.rows.length>limit||
           !['bounded','observed_end'].includes(snapshot.scanStatus))throw Error('invalid_scan_checkpoint');
         const old=this.loadScan(id);
-        if(old&&(old.snapshot.target!==snapshot.target||old.snapshot.author!==snapshot.author))throw Error('scan_checkpoint_source_changed');
+        if(old&&(old.snapshot.target!==snapshot.target||old.snapshot.author!==snapshot.author||old.snapshot.maxComments!==snapshot.maxComments))throw Error('scan_checkpoint_source_changed');
         if(old&&old.snapshot.scanStatus==='observed_end'&&snapshot.scanStatus!=='observed_end')return false;
         if(old&&snapshot.scanStatus!=='observed_end'&&old.snapshot.commentEvidence.rows.length>snapshot.commentEvidence.rows.length)return false;
         const record=JSON.stringify({snapshot,metrics});
-        if(record.length>6_000_000)throw Error('scan_checkpoint_too_large');
+        if(record.length>Math.max(6_000_000,limit*6500))throw Error('scan_checkpoint_too_large');
         db.prepare('INSERT INTO scan_checkpoints VALUES (?,?,?) ON CONFLICT(id) DO UPDATE SET record=excluded.record').run(id,key,record);
         return true;
       },

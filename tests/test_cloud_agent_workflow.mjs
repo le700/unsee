@@ -192,3 +192,58 @@ test('a changed target handle stops before the confirmation click',async()=>{
     role:'commenter',status:'confirm_intent_recorded'}),/profile_identity_changed/);
   assert.equal(clicks,0);
 });
+
+test('custom 10000 runs through scanner, prompt batches, durable freeze and author-last',async t=>{
+  const size=10000, rows=Array.from({length:size},(_,i)=>row(i+1,
+    i===0||i===size-2?peer:i===size-1?other:user('test'+i),'Test','text '+(i+1),
+    i===size-1?'c1':null));
+  const captureSrc=readFileSync(new URL('../cloud_agent_comment_capture.js',import.meta.url),'utf8');
+  const capture=runInNewContext(captureSrc+'\nunseeCaptureCloudComments;');
+  const handles={count:async()=>1,filter(){return this;},first(){return this;},waitFor:async()=>{}};
+  const samples=[...rows,row(size+1,user('outside'),'Outside','outside')];
+  const snapshots=[];
+  const tab={url:async()=>target,playwright:{locator:()=>handles,evaluate:async()=>({
+    source:target,authors:[author],entries:samples.map(r=>({...r,parent:r.parentRef?0:-1})),
+    count:81000,replies:2,position:{point:[1,1],top:0,max:500},gate:false,busy:true,end:false
+  })},scroll:async()=>{throw Error('should stop before scrolling');}};
+  await assert.rejects(()=>capture(tab,target,{maxComments:20001}),/invalid_max_comments/);
+  await assert.rejects(()=>capture(tab,target,{maxComments:null}),/invalid_max_comments/);
+  const captured=await capture(tab,target,{maxComments:size,checkpoint:async(s)=>snapshots.push(s)});
+  assert.equal(captured.stopReason,'requested_comment_limit');
+  assert.equal(captured.commentEvidence.rows.length,size);
+  assert.equal(captured.commentEvidence.rows.at(-1).ref,'c10000');
+  assert.equal(captured.commentEvidence.rows.at(-1).parentRef,'c1');
+  assert.equal(captured.commentCandidates.includes(user('outside')),false);
+  const h=harness({coverage:captured});
+  t.after(h.cleanup);
+  const ready=await h.prepare({...request,maxComments:size});
+  assert.equal(ready.coverage,'requested_comment_limit');
+  assert.equal(ready.observedComments,size);
+  assert.ok(ready.prompts.length>1);
+  assert.equal(ready.prompt,null);
+  const last=JSON.parse(ready.prompts.at(-1).split('\n').at(-1)).comments;
+  assert.equal(last.find(c=>c.ref==='c1').selectable,false);
+  assert.equal(last.find(c=>c.ref==='c10000').replyTo,'c1');
+  const auth={runId:request.runId,explicitlyAuthorized:true};
+  await assert.rejects(()=>ready.execute('[]',h.host,auth),/invalid_intent_model_output/);
+  const replies=Array(ready.prompts.length).fill('[]');
+  replies[0]='["c1"]';
+  replies[replies.length-1]='["c9999","c10000"]';
+  await assert.rejects(()=>ready.execute([...replies.slice(0,-1),'["c1"]'],h.host,auth),/invalid_intent_model_output/);
+  await h.host.journal(request.runId,'scan-save',{snapshot:snapshots.at(-1),metrics:{}});
+  assert.equal((await h.host.journal(request.runId,'scan-load')).snapshot.commentEvidence.rows.length,size);
+  const result=await ready.execute(replies,h.host,auth);
+  assert.deepEqual(h.seen,[peer,other,author]);
+  assert.equal(result.coverage.observedRows,size);
+  assert.equal(result.counts.blocked_verified,3);
+});
+
+test('custom count refuses stalled scans and fewer rows falsely labelled limit reached',async t=>{
+  const maxComments=10000;
+  for(const stopReason of ['browser_interrupted','requested_comment_limit']){
+    const coverage={...scan,maxComments,scanStatus:'bounded',stopReason,commentEvidence:{...scan.commentEvidence,capped:true}};
+    const h=harness({coverage});t.after(h.cleanup);
+    await assert.rejects(()=>h.prepare({...request,maxComments}),/intent_scan_incomplete/);
+    assert.throws(()=>buildManagedBatch({...request,maxComments,mode:'selected',selection:[]},coverage),/comment_scan_not_ready/);
+  }
+});

@@ -91,8 +91,25 @@ only after the user has authorized applying their criteria. The host supplies
 and runs the frozen roster. An explicitly included work author is appended
 last and cannot be reached while a previous confirmation is unresolved. The
 author flag is not part of the model's response. For a preview-only request,
-do not call execute. The scan uses the current 1,000-row evidence budget
-and does not turn a capped or incomplete scan into a write batch.
+do not call execute. Without a custom limit the existing 1,000-row
+budget and verified-end requirement still apply.
+
+### Set a per-run comment count
+
+Pass `maxComments: 10000` (an integer from 1 to 20,000) in the
+`unseePrepareSelection` request. This setting applies to selected-comment
+runs only, and counts distinct readable comment rows including replies, not
+accounts. It stops at exactly the requested number or the verified end of
+the visible list, whichever arrives first. Inspect `prepared.observedComments`
+and `prepared.coverage` before reporting results. A stall, interruption,
+or prematurely clipped scan does not authorize any changes.
+
+Classify each entry in `prepared.prompts` with the owning Agent, in order.
+Pass one JSON array string per prompt to `prepared.execute`, for example
+`['["c19"]', '[]']` for two prompts. A parent from another batch is included
+as context only. Every batch needs an answer even if there are no matches.
+The journal freezes one globally deduplicated queue after validation,
+with the author last if requested.
 
 ### Recovery in the Agent's cloud browser
 
@@ -102,13 +119,14 @@ Pass recovery options as the third argument to `unseePrepareSelection`:
 
 - The same host used for execution must provide the durable journal at preparation. Its `scan-load` pins the previous source and author. The workflow sends `{snapshot,metrics}` on stdin to
   `node cloud_agent_batch.mjs STATE VIEWER scan-save RUN_ID`. It writes
-  after each 25 new rows and at completion/interruption, with the scan
+  periodically as new rows arrive and at completion/interruption, with the scan
   phase, reply count and elapsed time. `scan-load` reads the last retained
   checkpoint; partial snapshots never authorize writes.
 - `replaceWorkTab(target, previous)` closes the failed Agent-owned tab
   and opens a new tab at the same source. The workflow makes at most one
   automatic read-only rescan. It revalidates all rows instead of assuming
-  a newly opened page kept the same pagination state. The cap remains 1,000.
+  a newly opened page kept the same pagination state. The requested limit
+  stays pinned to the original run ID.
 - Provide `host.createProfileTab` to use a fresh profile tab per target.
   The workflow closes the previous profile tab and reloads the work tab
   once after the roster is durably frozen, freeing the expanded comment UI

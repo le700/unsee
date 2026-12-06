@@ -12,6 +12,9 @@ async function unseePrepareSelection(inputTabs, request, recovery={}) {
       !Array.isArray(request.protectProfiles) || request.protectProfiles.some(u=>!profile.test(u))) {
     throw Error('invalid_selection_workflow_request');
   }
+  const {maxComments}=request;
+  if(maxComments!==undefined&&(!Number.isSafeInteger(maxComments)||maxComments<1||maxComments>20000))
+    throw Error('invalid_max_comments');
   const raw=await tabs.workTab.url();
   const suffix='?previous_page=app_code_link';
   const target=typeof raw==='string'&&raw.endsWith(suffix)?raw.slice(0,-suffix.length):raw;
@@ -27,13 +30,13 @@ async function unseePrepareSelection(inputTabs, request, recovery={}) {
   if (!check.viewerPinned) throw Error('verified_viewer_required');
   const durable=typeof recovery.journal==='function';
   const saved=durable?await recovery.journal(runId,'scan-load'):null;
-  if(saved&&saved.snapshot?.target!==target)throw Error('scan_checkpoint_source_changed');
+  if(saved&&(saved.snapshot?.target!==target||saved.snapshot?.maxComments!==maxComments))throw Error('scan_checkpoint_source_changed');
   let author=saved?.snapshot.author;
   const pin=snapshot=>{
-    if(snapshot.target!==target||(author&&snapshot.author!==author))throw Error('scan_checkpoint_source_changed');
+    if(snapshot.target!==target||snapshot.maxComments!==maxComments||(author&&snapshot.author!==author))throw Error('scan_checkpoint_source_changed');
     author=snapshot.author;
   };
-  const scanOptions={checkpoint:async(snapshot,metrics)=>{
+  const scanOptions={maxComments,checkpoint:async(snapshot,metrics)=>{
     pin(snapshot);
     if(durable)await recovery.journal(runId,'scan-save',{snapshot,metrics});
     else if(recovery.checkpoint)await recovery.checkpoint(snapshot,metrics);
@@ -55,11 +58,11 @@ async function unseePrepareSelection(inputTabs, request, recovery={}) {
   }
   pin(scan);
   if (scan.rowsRemovedObserved!==false) throw Error('comment_scan_not_ready');
-  const view=unseeBuildIntentPrompt(scan,{target,criteria,protectProfiles});
+  const view=unseeBuildIntentPrompt(scan,{target,criteria,protectProfiles,maxComments});
   let launched=false;
   return Object.freeze({
     target, observedComments:view.comments.length, authorIncluded:includeAuthor,
-    comments:view.comments, prompt:view.prompt,
+    comments:view.comments, prompt:view.prompt, prompts:view.prompts, coverage:view.coverage,
     async execute(selectionJson, host, authorization) {
       if (!durable || host!==recovery || launched || authorization?.explicitlyAuthorized!==true || authorization.runId!==runId ||
           !tabs.profileTab || new Set([tabs.workTab.id,tabs.viewerTab.id,tabs.profileTab.id]).size!==3 ||
@@ -73,7 +76,7 @@ async function unseePrepareSelection(inputTabs, request, recovery={}) {
       if (launched) throw Error('authorized_durable_selection_required');
       launched=true;
       await host.journal(runId,'freeze',{request:{runId,target,viewerHandle,mode:'selected',
-        includeAuthor,protectProfiles,selection},scan});
+        includeAuthor,protectProfiles,selection,...(maxComments===undefined?{}:{maxComments})},scan});
       if(typeof tabs.workTab.reload==='function'){
         await tabs.workTab.reload();
         await tabs.workTab.playwright.waitForURL(target,{timeout:10000,waitUntil:'domcontentloaded'});

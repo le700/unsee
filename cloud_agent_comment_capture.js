@@ -5,6 +5,12 @@ async function unseeCaptureCloudComments(tab, target, options={}) {
   const W=/^https:\/\/www\.douyin\.com\/(video|note)\/\d+$/;
   const P=/^https:\/\/www\.douyin\.com\/user\/(?!self$)[\w-]+$/;
   if (!W.test(target) || await tab.url()!==target) throw Error('wrong_source_tab');
+  const explicit=options.maxComments!==undefined;
+  const maxComments=explicit?options.maxComments:1000;
+  if(!Number.isSafeInteger(maxComments)||maxComments<1||maxComments>20000)throw Error('invalid_max_comments');
+  const checkpointStride=explicit?Math.max(25,Math.ceil(maxComments/30)):25;
+  const maxSteps=explicit?Math.max(180,maxComments*4):180;
+  const maxTime=explicit?Math.max(240000,Math.min(7200000,maxComments*450)):240000;
   const root='[data-e2e="comment-list"],.comment-mainContent';
   const item='[data-e2e="comment-item"],.comment-item';
   const roots=tab.playwright.locator(root).filter({visible:true});
@@ -29,6 +35,7 @@ async function unseeCaptureCloudComments(tab, target, options={}) {
         .filter(e=>!e.closest(item+','+root))
         .flatMap(e=>[e.closest('a[href]'),...all(e,'a[href]')])
         .filter(e=>visible(e)&&e.pathname.startsWith('/user/')).map(href))];
+      const indices=new Map(els.map((e,i)=>[e,i]));
       const entries=els.map(e=>{
         const own=s=>all(e,s).filter(a=>a.closest(item)===e);
         const content=own('.FduGc_lz,[data-e2e="comment-content"],[data-e2e="comment-text"]')[0];
@@ -46,7 +53,7 @@ async function unseeCaptureCloudComments(tab, target, options={}) {
         const rowId=e.getAttribute('data-comment-id')||own('[data-e2e="video-comment-more"] [id^="tooltip_"]')[0]?.id||null;
         return {rowId,sender:from?href(from):null,senderLabel:labels.find(a=>from&&href(a)===href(from))?.innerText.trim()??null,
           body:{kind:txt?(media.length?'text_with_media':'text'):(media.length?'media_only':'unavailable'),
-            text:txt.slice(0,5000)||null,truncated:txt.length>5000},parent:e.parentElement.closest(item)?els.indexOf(e.parentElement.closest(item)):-1};
+            text:txt.slice(0,5000)||null,truncated:txt.length>5000},parent:indices.get(e.parentElement.closest(item))??-1};
       });
       const buttons=all(r,'button,[role="button"],.comment-reply-expand-btn').filter(e=>e.closest(item)&&
         /^(展开\s*\d+\s*条回复|查看更多回复|展开更多回复|展开更多)$/.test(e.innerText.trim()));
@@ -64,13 +71,13 @@ async function unseeCaptureCloudComments(tab, target, options={}) {
   }
   const emit=async (label,force=false)=>{
     if(typeof options.checkpoint!=='function'||!author||!sample||
-       !force&&rows.size-lastSaved<25)return;
+       !force&&rows.size-lastSaved<checkpointStride)return;
     const snapshot=exportScan(label);
     await options.checkpoint(snapshot,{phase,rows:rows.size,visibleRows:sample.entries.length,
       pendingReplies:sample.replies,elapsedMs:Date.now()-started});
     lastSaved=rows.size;
   };
-  try { for(let i=0;i<=180&&Date.now()-started<240000;i++) {
+  try { for(let i=0;i<=maxSteps&&Date.now()-started<maxTime;i++) {
     phase='sample';
     if(await tab.url()!==target) throw Error('comment_source_changed');
     sample=await capture();
@@ -91,19 +98,22 @@ async function unseeCaptureCloudComments(tab, target, options={}) {
       const old=rows.get(key);
       if(old&&(old.sender!==r.sender||JSON.stringify(old.body)!==JSON.stringify(r.body)||old.parentKey!==parentKey))old.ambiguous=true;
       if(rows.has(key))continue;
-      if(rows.size>=1000){capped=true;break;}
+      if(rows.size>=maxComments){capped=true;break;}
       rows.set(key,{ref:'c'+(rows.size+1),rowId:r.rowId,sender:r.sender,senderLabel:r.senderLabel,
         ambiguous:false,body:r.body,parentKey});
     }
     if(unique.size!==keys.length)throw Error('ambiguous_comment_identity');
     await emit('scan_in_progress');
+    if(explicit&&rows.size===maxComments){
+      reason='requested_comment_limit'; capped=true; break;
+    }
     if(capped){reason='evidence_cap';break;}
     if(sample.end&&!sample.replies&&!sample.busy&&valid){reason='observed_end_marker';break;}
     if(!sample.replies&&!sample.position){reason='comment_scroll_unavailable';break;}
     const signature=JSON.stringify([keys.length,sample.position?.top,sample.position?.max,sample.replies,sample.busy]);
     stable=lastSignature===signature?stable+1:0;
     lastSignature=signature;
-    if(stable>=3){reason='comment_scan_stalled';break;}
+    if(stable>=(explicit?12:3)){reason='comment_scan_stalled';break;}
     if(sample.replies){
       phase='expand_reply';
       const controls=roots.first().locator('button,[role="button"],.comment-reply-expand-btn').filter({visible:true,hasText:/^\s*(展开\s*\d+\s*条回复|查看更多回复|展开更多回复|展开更多)\s*$/});
@@ -112,7 +122,7 @@ async function unseeCaptureCloudComments(tab, target, options={}) {
     }else{
       phase='scroll';
       if(typeof tab.scroll!=='function')throw Error('cloud_tab_scroll_unavailable');
-      await tab.scroll(sample.position.point,'down',0.9);
+      await tab.scroll(sample.position.point,'down',explicit?6:0.9);
     }
   } } catch(error) {
     if(!/renderer crashed|runtime\.evaluate timed out|page\.enable timed out/i.test(String(error))||!sample||!author)throw error;
@@ -126,7 +136,7 @@ async function unseeCaptureCloudComments(tab, target, options={}) {
     const parentRef=parentKey===null?null:rows.get(parentKey)?.ref??null;
     return {...r,parentRef,relation:parentRef?'thread_parent':parentKey===null?'top_level':'unresolved_reply_parent'};
   });
-  return {target,author,scanStatus:reason==='observed_end_marker'?'observed_end':'bounded',
+  return {target,author,...(explicit?{maxComments}:{}),scanStatus:reason==='observed_end_marker'?'observed_end':'bounded',
     stopReason:reason,displayedCommentTotal:counts.size===1?[...counts][0]:null,displayedCommentTotalChanged:counts.size>1,
     pendingReplyControls:sample.replies,pendingLoadingRowsCurrent:sample.busy?1:0,activeLoadingNow:sample.busy,
     unresolvedRowsCurrent:sample.entries.filter(r=>!P.test(r.sender)).length,rowsRemovedObserved:removed,

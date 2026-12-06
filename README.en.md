@@ -118,7 +118,7 @@ In a real Agent cloud-browser run, Unsee collected 752 visible comments. The Age
 
 ## Coverage and development status
 
-- **Scan limit:** Up to 1,000 visible comments and replies per scan. The displayed comment count and the number actually visible are reported separately.
+- **Scan limit:** Defaults to 1,000 visible comments and replies. In the managed browser’s select-by-criteria workflow, set `maxComments` to 1–20,000 per run. The displayed comment count and the number actually visible are reported separately.
 - **Coverage checks:** Reaching the cap, incomplete loading or ambiguous comment ownership stops the run at the scan or review stage.
 - **Execution order:** An unresolved account prevents execution from advancing to subsequent accounts, including the post creator. An uncertain submission requires checking the same account, never repeating confirmation.
 
