@@ -1,9 +1,10 @@
-// Use the existing capture unchanged; only an acknowledged save advances resume.
+// Coalesce checkpoints within one invocation. Only an acknowledged save becomes durable.
 export async function runCaptureSlices({
   capture, tab, target, resume = null, save, recover,
   maxComments = 10000, maxSliceActions = 4, maxSliceSamples = 8, sliceMs = 3000,
   budgetMs, tailReserveMs, recoveryReserveMs = tailReserveMs,
   maxSlices = 128, maxIdleSlices = 8, maxRecoveries = 2,
+  checkpointStride = 1, checkpointIntervalMs = 0,
   now = () => performance.now(),
 }) {
   const final = new Set(['requested_comment_limit','observed_end_marker']);
@@ -16,20 +17,22 @@ export async function runCaptureSlices({
     [budgetMs,1,Number.MAX_SAFE_INTEGER],[tailReserveMs,1,Number.MAX_SAFE_INTEGER],
     [recoveryReserveMs,1,Number.MAX_SAFE_INTEGER],[maxSlices,1,10000],
     [maxIdleSlices,1,10000],[maxRecoveries,0,100],
+    [checkpointStride,1,20000],[checkpointIntervalMs,0,30000],
   ]) {
     if (!Number.isSafeInteger(v)||v<min||v>max) throw Error('invalid_scheduler_options');
   }
   if(typeof capture!=='function'||typeof save!=='function'||!tab?.id) throw Error('invalid_scheduler_dependencies');
 
   const start=now(),deadline=start+budgetMs;
-  let saved=copy(resume),slices=0,idle=0,recoveries=0,metrics=null,error=null;
+  let saved=copy(resume),working=saved,slices=0,idle=0,recoveries=0,metrics=null,error=null;
+  let pendingMetrics=null,lastSavedAt=start,checkpointWrites=0;
   let rowsHigh=0,captureHigh=0,auditHigh=0,auditSeen=false;
 
   function validate(s) {
     const rows=s?.commentEvidence?.rows, state=s?.captureState;
-    if(!s||s.target!==target||s.maxComments!==maxComments||!s.author||(saved&&s.author!==saved.author)||
+    if(!s||s.target!==target||s.maxComments!==maxComments||!s.author||(working&&s.author!==working.author)||
        s.rowsRemovedObserved!==false||s.commentEvidence?.accountWrites!==0||!Array.isArray(rows)||
-       rows.length>maxComments||rows.length<(saved?.commentEvidence?.rows?.length??0)||
+       rows.length>maxComments||rows.length<(working?.commentEvidence?.rows?.length??0)||
        !Number.isSafeInteger(state?.verified)||state.verified<0||state.verified>rows.length||
        (state.auditGoal!=null&&!final.has(state.auditGoal))) throw Error('invalid_scheduler_snapshot');
     if(final.has(s.stopReason)&&(state.auditGoal!==s.stopReason||state.verified!==rows.length||
@@ -43,7 +46,7 @@ export async function runCaptureSlices({
     else captureHigh=Math.max(captureHigh,verified);
     return advanced;
   }
-  const result=status=>({status,snapshot:copy(saved),metrics:copy(metrics),slices,recoveries,
+  const result=status=>({status,snapshot:copy(saved),metrics:copy(metrics),slices,recoveries,checkpointWrites,
     elapsedMs:now()-start,observedComments:saved?.commentEvidence.rows.length??0,
     verifiedComments:saved?.captureState.verified??0,error});
   if(saved){
@@ -66,45 +69,66 @@ export async function runCaptureSlices({
     return null;
   }
 
+  async function flush() {
+    if(working===saved) return true;
+    try{
+      const ack=await save(copy(working),copy(pendingMetrics));
+      if(ack!==true&&ack?.saved!==true) throw Error('checkpoint_not_acknowledged');
+      saved=working;metrics=pendingMetrics;lastSavedAt=now();checkpointWrites++;
+      return true;
+    }catch(e){error=String(e);return false;}
+  }
+  async function stop(status) {
+    return result(await flush()?status:'checkpoint_failed');
+  }
+
   while(slices<maxSlices){
-    // Cooperative admission control. Do not race or abandon an in-flight save.
-    if(deadline-now()<sliceMs+tailReserveMs) return result('budget_exhausted');
-    let acknowledged=false,checkpointCalled=false,checkpointError=null,returned,failure;
+    // Cooperative admission control. Leave enough time for a final checkpoint.
+    if(deadline-now()<sliceMs+tailReserveMs) return stop('budget_exhausted');
+    let candidate,candidateMetrics,checkpointCalled=false,checkpointError=null,returned,failure;
     slices++;
     try{
       returned=await capture(tab,target,{maxComments,maxSliceActions,maxSliceSamples,sliceMs,
-        resume:copy(saved),reuseCompletedScan:false,
+        resume:copy(working),reuseCompletedScan:false,
         checkpoint:async(snapshot,m)=>{
           try{
             if(checkpointCalled) throw Error('duplicate_checkpoint');
             checkpointCalled=true;
             validate(snapshot);
-            const candidate=copy(snapshot),candidateMetrics=copy(m);
-            const ack=await save(copy(candidate),copy(candidateMetrics));
-            if(ack!==true&&ack?.saved!==true) throw Error('checkpoint_not_acknowledged');
-            saved=candidate;metrics=candidateMetrics;acknowledged=true;
+            candidate=copy(snapshot);
+            candidateMetrics=copy(m);
           }catch(e){checkpointError=e;throw e;}
         }});
     }catch(e){failure=e;}
-    if(checkpointError){error=String(checkpointError);return result('checkpoint_failed');}
-    idle=acknowledged&&progress(saved)?0:idle+1;
+    if(checkpointError){error=String(checkpointError);return stop('checkpoint_failed');}
     if(failure){
       error=String(failure);
-      if(restriction(failure)||!transport(failure)) return result('capture_failed');
-      if(acknowledged&&final.has(saved.stopReason)) return result('completed_checkpoint_requires_preflight');
+      // Only completed, verified slices are eligible for a final save.
+      if(restriction(failure)||!transport(failure)) return stop('capture_failed');
+      if(!await flush())return result('checkpoint_failed');
+      idle++;
     }else{
-      if(!acknowledged||!returned||returned.stopReason!==saved.stopReason||
-        returned.captureState?.verified!==saved.captureState.verified||
-        returned.commentEvidence?.rows?.length!==saved.commentEvidence.rows.length) return result('checkpoint_protocol_error');
-      if(final.has(saved.stopReason)) return result('complete');
-      if(!next.has(saved.stopReason)) return result('capture_stopped');
+      if(!candidate||!returned||returned.stopReason!==candidate.stopReason||
+        returned.captureState?.verified!==candidate.captureState.verified||
+        returned.commentEvidence?.rows?.length!==candidate.commentEvidence.rows.length) return stop('checkpoint_protocol_error');
+      working=candidate;pendingMetrics=candidateMetrics;
+      const reason=working.stopReason;
+      if(final.has(reason))return stop('complete');
+      if(!next.has(reason))return stop('capture_stopped');
+      idle=progress(working)?0:idle+1;
+      const rowDelta=working.commentEvidence.rows.length-(saved?.commentEvidence.rows.length??0);
+      const enteredAudit=working.captureState.auditGoal&&!saved?.captureState.auditGoal;
+      if(reason==='browser_interrupted'||enteredAudit||rowDelta>=checkpointStride||
+         now()-lastSavedAt>=checkpointIntervalMs){
+        if(!await flush()) return result('checkpoint_failed');
+      }
     }
-    if(idle>=maxIdleSlices) return result('no_progress');
-    if(failure||saved?.stopReason==='browser_interrupted'){
-      const stop=await retry();
-      if(stop) return result(stop);
+    if(idle>=maxIdleSlices) return stop('no_progress');
+    if(failure||working?.stopReason==='browser_interrupted'){
+      const status=await retry();
+      if(status)return stop(status);
     }
     error=null;
   }
-  return result('slice_limit');
+  return stop('slice_limit');
 }

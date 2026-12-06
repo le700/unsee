@@ -67,8 +67,8 @@ function unseeDotCapture(tabs, request, checkpointTab, checkpointUrl) {
   }
   const next=()=>exclusive(()=>unseePrepareCommentView(tabs,pinned,recovery));
   async function run({
-    budgetMs=90000,tailReserveMs=18000,maxSliceActions=4,maxSliceSamples=8,
-    sliceMs=3000,maxIdleSlices=8,maxRecoveries=2,
+    budgetMs=90000,tailReserveMs=18000,maxSliceActions=6,maxSliceSamples=12,
+    sliceMs=6000,maxIdleSlices=8,maxRecoveries=2,checkpointStride=120,checkpointIntervalMs=12000,
   }={}){
     return exclusive(async()=>{
       const started=Date.now();
@@ -92,7 +92,7 @@ function unseeDotCapture(tabs, request, checkpointTab, checkpointUrl) {
           verifiedComments:resume?.captureState.verified??0,slices:0};
       const {snapshot,...report}=await runCaptureSlices({
         capture:unseeCaptureCloudComments,tab,target,resume,maxComments,maxSliceActions,maxSliceSamples,
-        budgetMs:Math.max(1,adjusted),tailReserveMs,sliceMs,maxIdleSlices,maxRecoveries,
+        budgetMs:Math.max(1,adjusted),tailReserveMs,sliceMs,maxIdleSlices,maxRecoveries,checkpointStride,checkpointIntervalMs,
         now:()=>Date.now(),save:async s=>checkpoint.save(s),recover:async({tab})=>assertPinned(tab),
       });
       if(report.status==='completed_checkpoint_requires_preflight'){

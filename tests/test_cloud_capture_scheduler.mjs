@@ -148,3 +148,58 @@ test('generated Dot entry resumes real scanner over multiple confirmed checkpoin
   assert.deepEqual(JSON.parse(stored).commentEvidence.rows.map(r=>r.rowId),['row1','row2','row3','row4']);
   assert.equal(JSON.parse(stored).captureState.verified,4);
 });
+
+test('coalesces twenty short captures into two durable writes and flushes before returning',async()=>{
+  let time=0;
+  let rows=0;
+  const writes=[],starts=[];
+  const snapshot=n=>({...snap(n),maxComments:200});
+  const r=await runCaptureSlices({
+    tab:{id:'work'},target,maxComments:200,budgetMs:5000,sliceMs:10,tailReserveMs:20,now:()=>time,
+    maxSlices:20,checkpointStride:120,checkpointIntervalMs:1000,
+    save:async s=>{writes.push(s.commentEvidence.rows.length);return {saved:true};},
+    capture:async(_tab,_url,o)=>{
+      starts.push(o.resume?.commentEvidence.rows.length??0);
+      rows+=11;time+=8;
+      const s=snapshot(Math.min(rows,200));
+      await o.checkpoint(s,{actions:1});
+      return s;
+    },
+  });
+  assert.equal(r.status,'slice_limit');
+  assert.equal(r.observedComments,200);
+  assert.deepEqual(writes,[121,200]);
+  assert.equal(starts.at(-1),200);
+  assert.equal(r.checkpointWrites,2);
+});
+test('time-triggered coalescing works even on slow pages; failure of trailing flush keeps last good checkpoint',async()=>{
+  const writes=[],f=fixture([snap(1),snap(2),snap(3)],{
+    maxSlices:3,checkpointStride:120,checkpointIntervalMs:20,
+    save:async s=>{const n=s.commentEvidence.rows.length;writes.push(n);return {saved:n!==3};},
+  });
+  const r=await runCaptureSlices(f.options);
+  assert.deepEqual(writes,[2,3]);
+  assert.equal(r.status,'checkpoint_failed');
+  assert.equal(r.observedComments,2);
+  assert.equal(r.checkpointWrites,1);
+});
+test('flushes verified pending work before recovery but never commits unreturned evidence',async()=>{
+  let hits=0;
+  const saves=[],recoverFrom=[];
+  const f=fixture([],{
+    maxSlices:3,checkpointStride:120,checkpointIntervalMs:1000,
+    save:async s=>{saves.push(s.commentEvidence.rows.length);return true;},
+    recover:async({tab,resume})=>{recoverFrom.push(resume.commentEvidence.rows.length);return tab;},
+    capture:async(_tab,_url,o)=>{
+      hits++;
+      const s=snap(hits);
+      await o.checkpoint(s);
+      if(hits===2)throw Error('Runtime.evaluate timed out');
+      return s;
+    },
+  });
+  const r=await runCaptureSlices(f.options);
+  assert.equal(r.status,'slice_limit');
+  assert.deepEqual(saves,[1,3]);
+  assert.deepEqual(recoverFrom,[1]);
+});
