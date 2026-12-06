@@ -1,8 +1,9 @@
 """Unsee: local, sequential native-UI automation. No private APIs."""
 import argparse, json, os, re, shutil, sys, time
+from contextlib import ExitStack
 from pathlib import Path
 from urllib.parse import urlsplit
-from playwright.sync_api import sync_playwright, TimeoutError as PWTimeout
+from playwright.sync_api import sync_playwright, TimeoutError as PWTimeout, Error as PWError
 
 ORIGIN = 'https://www.douyin.com'
 ITEM = '[data-e2e="comment-item"], .comment-item'
@@ -75,33 +76,48 @@ SCROLL = '''(root,reset) => {
  e.scrollTop=reset?0:before+Math.max(1,Math.floor(e.clientHeight*.7));
  return {bottom:e.scrollTop+e.clientHeight>=e.scrollHeight-8,moved:Math.abs(e.scrollTop-before)>0};
 }'''
-REPLIES = re.compile(r'^(?:展开\s*(?:\d+\s*条)?\s*(?:回复|评论)|查看更多回复|查看\s*\d+\s*条回复|展开更多回复)$')
 LOADING = re.compile(r'^(?:加载中|正在加载|加载更多中)[…\.。\s]*$')
 
 
+# Read labels, ownership and loading state from one DOM generation. A locator
+# indexed before a reply arrives can point at a different button afterwards.
+REPLY_BUTTON = r'''(button, item) => {
+    const row = button.closest(item);
+    const list = button.closest('[data-e2e="comment-list"], .comment-mainContent');
+    if (!row || !list?.contains(row)) return false;
+    if (button.closest('a, [data-e2e="video-item"], [data-e2e="note-item"], [data-e2e="recommend-list"]')) return false;
+    const label = button.innerText.trim();
+    if (label === '展开更多') {
+        return button.tagName === 'BUTTON' && button.closest('.replyContainer')?.closest(item) === row;
+    }
+    return /^(?:展开\s*(?:\d+\s*条)?\s*(?:回复|评论)|查看更多回复|查看\s*\d+\s*条回复|展开更多回复)$/.test(label);
+}'''
+REPLY_STATE = '''(buttons, item) => {
+    const qualifies = ''' + REPLY_BUTTON + ''';
+    let first = null, count = 0, disabled = false;
+    for (const [index, button] of buttons.entries()) {
+        if (!qualifies(button, item)) continue;
+        first ??= index;
+        count++;
+        disabled ||= button.matches(':disabled') ||
+            button.closest('[aria-disabled]')?.getAttribute('aria-disabled')?.toLowerCase() === 'true';
+    }
+    return {first, count, disabled};
+}'''
+
+
+def visible_buttons(root):
+    return root.locator('button:visible, [role="button"]:visible')
+
+
 def reply_controls(root):
-    """Never interpret an arbitrary '展开更多' as a reply pagination control."""
-    result=[]
-    for button in visible(root.locator('button, [role="button"]')):
-        label=button.inner_text().strip()
-        if label!='展开更多' and not REPLIES.fullmatch(label):
-            continue
-        if button.evaluate('''(e,item)=>{
-            const row=e.closest(item), list=e.closest('[data-e2e=comment-list], .comment-mainContent'); if(!row||!list||!list.contains(row))return false;
-            if(e.closest('a, [data-e2e="video-item"], [data-e2e="note-item"], [data-e2e="recommend-list"]'))return false;
-            if(e.innerText.trim()!=='展开更多')return true;
-            const container=e.closest('.replyContainer');
-            return e.tagName==='BUTTON' && !!container && container.closest(item)===row;
-        }''', ITEM):
-            result.append(button)
-    return result
+    return visible_buttons(root).evaluate_all(REPLY_STATE, ITEM)
 
 
-def scan_loading(root, controls):
-    return (root.get_attribute('aria-busy')=='true' or
+def scan_loading(root, disabled=False):
+    return (disabled or root.get_attribute('aria-busy')=='true' or
             bool(visible(root.locator('[aria-busy="true"], [role="progressbar"]'))) or
-            bool(visible(root.get_by_text(LOADING,exact=True))) or
-            any(not c.is_enabled() for c in controls))
+            bool(visible(root.get_by_text(LOADING,exact=True))))
 
 
 def scan_execution_allowed(meta):
@@ -126,7 +142,7 @@ def scan(page, target, delay=1000, scan_timeout=1800, *, progress_timeout=8):
             if url:seen[url]=None
         keys=Counter(root.evaluate(ROW_KEYS,ITEM))
         controls=reply_controls(root)
-        return root,keys,controls,scan_loading(root,controls)
+        return root,keys,controls,scan_loading(root,controls['disabled'])
 
     def pause(until):
         remaining=min(until,deadline)-time.monotonic()
@@ -150,7 +166,7 @@ def scan(page, target, delay=1000, scan_timeout=1800, *, progress_timeout=8):
             if owner is not None and not owner.evaluate('e=>e.isConnected'):
                 return None, 'reply_owner_detached'
             progress=progress or bool(current-before)
-            signature=(current,len(controls),busy)
+            signature=(current,controls['count'],busy)
             if signature!=last:quiet_since=time.monotonic();last=signature
             if not busy and quiet_since is not None and time.monotonic()-quiet_since>=max(.04,delay/1000):
                 if owner is None or progress:return state,None
@@ -183,14 +199,30 @@ def scan(page, target, delay=1000, scan_timeout=1800, *, progress_timeout=8):
                 if state:
                     root,new,controls,busy=state;virtualized|=bool(keys-new);keys=new
                 continue
-            if controls:
-                owner=controls[0].evaluate_handle('(e,item)=>e.closest(item)',ITEM).as_element()
-                if owner is None:reason='reply_owner_missing';break
-                before=Counter(owner.evaluate(ROW_KEYS,ITEM))
-                controls[0].click(timeout=max(1,min(5000,int((deadline-time.monotonic())*1000))))
-                clicks+=1
-                state,reason=settle(before,min(deadline,time.monotonic()+progress_timeout),owner)
-                owner.dispose()
+            if controls['count']:
+                # Pin the verified node. Never let Playwright retarget the click
+                # by index when the list changes during actionability checks.
+                with ExitStack() as handles:
+                    candidates = visible_buttons(root).nth(controls['first']).element_handles()
+                    if not candidates:
+                        continue
+                    button = candidates[0]
+                    handles.callback(button.dispose)
+                    if not button.evaluate(REPLY_BUTTON, ITEM) or not button.is_enabled():
+                        continue
+                    owner_handle=button.evaluate_handle('(e,item)=>e.closest(item)',ITEM)
+                    handles.callback(owner_handle.dispose)
+                    owner=owner_handle.as_element()
+                    if owner is None:reason='reply_owner_missing';break
+                    before=Counter(owner.evaluate(ROW_KEYS,ITEM))
+                    try:
+                        button.click(timeout=max(1,min(5000,int((deadline-time.monotonic())*1000))))
+                    except PWError:
+                        if button.evaluate('e=>e.isConnected'):raise
+                        reason='reply_control_detached'
+                        break
+                    clicks+=1
+                    state,reason=settle(before,min(deadline,time.monotonic()+progress_timeout),owner)
                 if state:
                     root,new,controls,busy=state;virtualized|=bool(keys-new);keys=new
                 stable=0;stuck=0
@@ -200,7 +232,7 @@ def scan(page, target, delay=1000, scan_timeout=1800, *, progress_timeout=8):
             if state:
                 root,new,controls,busy=state
                 changed=new!=keys;virtualized|=bool(keys-new);keys=new
-                stable=stable+1 if scroll['bottom'] and not changed and not controls else 0
+                stable=stable+1 if scroll['bottom'] and not changed and not controls['count'] else 0
                 stuck=stuck+1 if not scroll['bottom'] and not scroll['moved'] and not changed else 0
                 if stuck>=3:reason='scroll_no_progress'
             print(json.dumps({'event':'scan','unique':len(seen),'stable':stable},ensure_ascii=False),flush=True)

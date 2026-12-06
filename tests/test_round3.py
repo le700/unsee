@@ -3,7 +3,7 @@ import io,json,shutil,tempfile,unittest
 from contextlib import redirect_stdout
 from pathlib import Path
 from unittest.mock import MagicMock,patch
-from playwright.sync_api import sync_playwright
+from playwright.sync_api import ElementHandle, Locator, TimeoutError as PWTimeout, sync_playwright
 import unsee as u
 
 NOTE=u.ORIGIN+'/note/456'
@@ -49,6 +49,64 @@ class Round3BrowserTests(unittest.TestCase):
         self.assertEqual(self.page.evaluate('window.clicks'),1);self.assertEqual(meta['author'],AUTHOR)
         targets,protected=u.prepare_targets(observed,AUTHOR,must_order=True,exclude_author=True,protected={B})
         self.assertEqual(targets,[A]);self.assertEqual(protected,{AUTHOR,B})
+    def test_reply_completion_during_control_observation(self):
+        # Deliver the DOM update at a fixed point in the read. The old indexed
+        # locator would wait for a vanished button until Playwright timed out.
+        html = '''<div data-e2e="comment-list"><div data-e2e="comment-item">
+        <a href="/user/fixture-b">B</a><div class="replyContainer">
+        <button id="more" onclick="this.disabled=true">展开更多</button>
+        <button id="trailer">收起</button></div></div></div>'''
+        self.page.set_default_timeout(500)
+        reply = row('fixture-a', 'reply')
+        def deliver():
+            self.page.evaluate("""html => {
+                const button = document.querySelector('#more:disabled');
+                if (!button) return;
+                button.parentElement.innerHTML = html;
+            }""", reply)
+
+        read_label, loading = Locator.inner_text, u.scan_loading
+        waits = []
+        def label(locator, **options):
+            if locator.evaluate_all("els => els.some(e => e.id === 'trailer')"):
+                deliver()
+            try:
+                return read_label(locator, **options)
+            except PWTimeout:
+                waits.append('removed button')
+                raise
+        def after_observation(*args):
+            deliver()
+            return loading(*args)
+
+        with patch.object(Locator, 'inner_text', label), patch.object(u, 'scan_loading', after_observation):
+            observed, meta = self.scan_html(html)
+        self.assertEqual(waits, [])
+        self.assertEqual(set(observed), {A, B})
+        self.assertEqual((meta['scan_status'], meta['reply_clicks']), ('observed_end', 1))
+
+    def test_new_sibling_cannot_receive_verified_reply_click(self):
+        html = '''<div data-e2e="comment-list"><div data-e2e="comment-item">
+        <a href="/user/fixture-b">B</a><div class="replyContainer">
+        <button id="more" onclick="this.parentElement.innerHTML=window.reply">展开更多</button>
+        </div></div></div><script>window.reply=''' + json.dumps(row('fixture-a', 'reply')) + ';</script>'
+        def insert_before_click(click):
+            def click_with_new_sibling(target, **options):
+                self.page.evaluate("""() => {
+                    const button = document.createElement('button');
+                    button.textContent = '无关操作';
+                    button.onclick = () => { window.wrongClick = true; };
+                    document.querySelector('#more').before(button);
+                }""")
+                return click(target, **options)
+            return click_with_new_sibling
+        with patch.object(Locator, 'click', insert_before_click(Locator.click)), \
+             patch.object(ElementHandle, 'click', insert_before_click(ElementHandle.click)):
+            observed, meta = self.scan_html(html)
+        self.assertIsNone(self.page.evaluate('window.wrongClick'))
+        self.assertEqual(set(observed), {A, B})
+        self.assertEqual((meta['scan_status'], meta['reply_clicks']), ('observed_end', 1))
+
     def test_same_author_new_rows_are_progress(self):
         html='''<div data-e2e="comment-list"><div data-e2e="comment-item"><a href="/user/fixture-author">Author</a><div class="replyContainer">
         <button onclick="this.insertAdjacentHTML('beforebegin',window.newRow);window.clicks=(window.clicks||0)+1;if(window.clicks===2)this.remove()">展开更多</button></div></div></div>

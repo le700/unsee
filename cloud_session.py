@@ -121,7 +121,7 @@ class PlaywrightSessionDriver:
         if u.scan_execution_allowed(meta):
             u.guard(self.page, target, u.VIDEO)
             root = u.root_for(self.page)
-            end = bool(u.visible(root.get_by_text('暂时没有更多评论', exact=True))) and not u.reply_controls(root) and not u.scan_loading(root, [])
+            end = bool(u.visible(root.get_by_text('暂时没有更多评论', exact=True))) and not u.reply_controls(root)['count'] and not u.scan_loading(root)
         return {**meta, 'target': self.page.url, 'profiles': rows, 'end_marker': end}
 
     def block_profile(self, profile):
