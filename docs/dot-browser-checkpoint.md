@@ -31,18 +31,15 @@
 原作品使用，仍调用现有账号预检；断点 ID 和绑定必须与正式遍历分开。
 
 ```js
-const journal = unseeDotCheckpoint(checkpointTab, checkpointUrl, previewId,
-  JSON.stringify([target, viewerHandle, "breadth-preview-v1"]));
-const resume = await journal.load();
-const counts = await unseeBreadthPreview({
-  tab: workTab, target, resume,
-  preflight: async () => (await unseeAgentPreflight(workTab, viewerTab, {target, viewerHandle})).viewerPinned,
-  save: snapshot => journal.save(snapshot),
-  topLimit: 1000, replyActions: 80
-});
+const flow = unseeDotBreadthRun({workTab, viewerTab},
+  {target, viewerHandle, runId: previewId, topLimit: 1000}, checkpointTab, checkpointUrl);
+const counts = await flow.run({replyActions: 80});
 ```
 
 先记录已经呈现在网页里的主评论及有展开入口的楼层，再轮转处理楼层，
 每次只展开一页；拿不到同一楼层的身份或新回复时，移出本轮并标为待复查。
+断点会自动使用单独的 breadth 命名空间。在同次运行内用已核验的接续锚点
+只读取新渲染窗口，锚点变化时从头观察并按评论 ID 去重。重开浏览器后，
+未重新渲染的楼层不会被判为失效：每次最多向下检查 16 次，其余留待续跑。
 正式扫描、筛选和拉黑接口仍沿用原证据格式。这里只提供
 `partial_preview`，即使暂时没有可见展开控件，也不判定回复已读完。

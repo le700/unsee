@@ -17,6 +17,7 @@ export async function unseeBreadthPreview({
      await tab?.url()!==target||await preflight()!==true)throw Error('breadth_preflight_failed');
   const begin=now(), deadline=begin+budgetMs;
   let author=resume?.author??null, lastSave=begin, lastSavedTop=0, lastSavedReplies=0,
+    mainCursor=null, mainSamples=0, hydrationScrolls=0, browserRetries=0,
     mainStop='time', replyStop='time', unresolved=0, scrolls=0, opens=0;
   const top=new Map(),replies=new Map(),lanes=new Map(),queue=[];
   if(resume&&(resume.target!==target||resume.format!==format||resume.readyForExecution!==false||
@@ -47,11 +48,15 @@ export async function unseeBreadthPreview({
     for(const lane of lanes.values()){
       if(lane.state==='retry'&&lane.misses<3){lane.state='queued';queue.push(lane.id);}
     }
+    const savedCursor=resume.mainCursor;
+    if(savedCursor&&idOK(savedCursor.first)&&idOK(savedCursor.anchor)&&
+        Number.isSafeInteger(savedCursor.index)&&savedCursor.index>=0&&savedCursor.index<20000&&
+        top.has(savedCursor.first)&&top.has(savedCursor.anchor))mainCursor={...savedCursor};
     lastSavedTop=top.size;lastSavedReplies=replies.size;
   }
   const snapshot=()=>({format,target,author,topLimit,coverage:'partial_preview',
     readyForExecution:false,accountWrites:0,top:[...top.values()],replies:[...replies.values()],
-    lanes:[...lanes.values()],queue:[...queue]});
+    lanes:[...lanes.values()],queue:[...queue],mainCursor});
   async function checkpoint(force=false){
     if(!author||(!force&&top.size-lastSavedTop+replies.size-lastSavedReplies<120&&now()-lastSave<12000))return;
     let ack;
@@ -61,7 +66,17 @@ export async function unseeBreadthPreview({
     lastSavedTop=top.size;lastSavedReplies=replies.size;lastSave=now();
   }
   async function readChecked(thread=null){
-    const s=await (read??sample)(thread);
+    const get=()=>read?read(thread):sample(thread,thread===null?mainCursor:null);
+    let s;
+    try{s=await get();}
+    catch(error){
+      if(!/renderer crashed|runtime\.evaluate timed out|page\.enable timed out/i.test(String(error))||
+          browserRetries>=1||now()>=deadline-8000)throw error;
+      await checkpoint(true);
+      if(await tab.url()!==target||await preflight()!==true)throw Error('breadth_preflight_failed');
+      browserRetries++;
+      s=await get();
+    }
     if(s?.gate)throw Error('site_restriction_visible');
     if(s?.target!==target||!profile.test(s.author)||author&&author!==s.author)throw Error('breadth_source_changed');
     author=s.author;
@@ -71,8 +86,10 @@ export async function unseeBreadthPreview({
   let error=null;
   try{
     let idle=0, prev='';
-    while(top.size<topLimit&&now()-begin<topBudgetMs&&scrolls<240){
+    while(top.size<topLimit&&now()-begin<topBudgetMs&&mainSamples<320&&scrolls<240){
       const u=await readChecked();
+      mainSamples++;
+      if(u.nextCursor)mainCursor=u.nextCursor;
       unresolved=u.unresolved??0;
       for(const r of u.rows){
         if(top.size>=topLimit)break;
@@ -84,7 +101,7 @@ export async function unseeBreadthPreview({
       }
       await checkpoint();
       if(top.size===topLimit){mainStop='limit';break;}
-      if(u.rendered>1200){mainStop='window_limit';break;}
+      if(u.more===true){if(!read&&!mainCursor?.anchor){mainStop='main_anchor_unverified';break;}continue;}
       if(u.end){mainStop='visible_main_end';break;}
       if(!u.point){mainStop='scroll_target_unverified';break;}
       const signature=JSON.stringify([top.size,u.position,u.rendered]);
@@ -99,13 +116,24 @@ export async function unseeBreadthPreview({
     // Preserve the full independent top-level ledger before touching reply controls.
     await checkpoint(true);
     if(now()<deadline-8000&&(await tab.url()!==target||await preflight()!==true))throw Error('breadth_preflight_failed');
-    const tried=new Set();
+    const unavailable=new Set();
     while(queue.length&&opens<replyActions&&now()<deadline-8000&&replies.size<10000){
       const key=queue[0];
-      if(tried.has(key)){if(opens===0)break;tried.clear();}
-      tried.add(key);
       const lane=lanes.get(key);
-      const a=await readChecked(key);
+      if(unavailable.has(key)){replyStop='waiting_for_parent_page';break;}
+      let a=await readChecked(key);
+      // A restart collapses and unloads earlier DOM. Missing is not an identity failure.
+      // Scroll the rendered list a bounded distance, then keep the original pending lane if absent.
+      while(!a.owner&&!a.ambiguous&&hydrationScrolls<16&&now()<deadline-8000){
+        const page=await readChecked();
+        if(!page.point||page.end)break;
+        await (scroll??(point=>tab.scroll(point,'down',2.8)))(page.point);
+        hydrationScrolls++;
+        a=await readChecked(key);
+      }
+      if(!a.owner&&!a.ambiguous){
+        unavailable.add(key);queue.push(queue.shift());continue;
+      }
       const parent=top.get(key);
       if(a.owner?.id!==key||a.owner.sender!==parent.sender||a.owner.body!==parent.body||a.ambiguous){
         queue.shift();lane.state='retry';lane.misses=Math.min(3,lane.misses+1);continue;
@@ -131,7 +159,7 @@ export async function unseeBreadthPreview({
       else queue.push(key);
       await checkpoint();
     }
-    replyStop=!queue.length?'queue_drained_visible_only':opens>=replyActions?'page_budget':'time';
+    if(replyStop!=='waiting_for_parent_page')replyStop=!queue.length?'queue_drained_visible_only':opens>=replyActions?'page_budget':'time';
   }catch(e){
     error=String(e?.message??e);
     if(error==='breadth_checkpoint_not_acknowledged')throw e;
@@ -139,7 +167,7 @@ export async function unseeBreadthPreview({
   await checkpoint(true);
   return {top:top.size,replies:replies.size,queued:queue.length,
     retry:[...lanes.values()].filter(x=>x.state==='retry').length,unresolved,
-    scrolls,opens,elapsedMs:now()-begin,mainStop,replyStop,error,coverage:'partial_preview',
+    scrolls,mainSamples,hydrationScrolls,browserRetries,opens,elapsedMs:now()-begin,mainStop,replyStop,error,coverage:'partial_preview',
     readyForExecution:false,accountWrites:0};
 
   async function wait(n){
@@ -157,8 +185,8 @@ export async function unseeBreadthPreview({
     try{await tab.playwright.locator(s.ownerPath).locator('[data-e2e="comment-item"],.comment-item')
       .nth(s.rendered).waitFor({state:'attached',timeout:3800});}catch{}
   }
-  function sample(thread){
-    return tab.playwright.evaluate(thread=>{
+  function sample(thread,cursor){
+    return tab.playwright.evaluate(({thread,cursor})=>{
       const item='[data-e2e="comment-item"],.comment-item',root='[data-e2e="comment-list"],.comment-mainContent';
       const vis=e=>e?.getClientRects().length&&!e.closest('[hidden],[aria-hidden="true"]')&&getComputedStyle(e).visibility==='visible';
       const gate=document.title.includes('验证码')||[...document.querySelectorAll('[role="alert"],[role="dialog"],dialog,iframe[title]')]
@@ -170,7 +198,7 @@ export async function unseeBreadthPreview({
         .filter(e=>vis(e)&&!e.closest(root)).flatMap(e=>[e.closest('a[href]'),...e.querySelectorAll('a[href]')])
         .filter(e=>vis(e)&&e.pathname.startsWith('/user/')).map(e=>e.origin+e.pathname))];
       if(leaf.length!==1||au.length!==1)return {target:location.href};
-      const r=leaf[0],items=[...r.querySelectorAll(item)].filter(e=>vis(e)&&!e.parentElement.closest(item));
+      const r=leaf[0],items=thread===null?[...r.querySelectorAll(item)].filter(e=>!e.parentElement.closest(item)):[];
       const own=(e,s)=>[...e.querySelectorAll(s)].filter(n=>n.closest(item)===e&&vis(n));
       const id=e=>{
         const keys=own(e,'[id^="tooltip_"]').filter(n=>n.closest('[data-e2e="video-comment-more"]')?.closest(item)===e);
@@ -198,7 +226,11 @@ export async function unseeBreadthPreview({
       };
       const base={target:location.href,author:au[0]};
       if(thread!==null){
-        const p=items.filter(e=>id(e)===thread);
+        const tooltip=document.getElementById(thread);
+        const byTooltip=tooltip?.closest('[data-e2e="video-comment-more"]')?.closest(item);
+        const byId=r.querySelectorAll('[data-comment-id="'+CSS.escape(thread)+'"]');
+        const p=[...new Set([...(byTooltip?[byTooltip]:[]),...byId])]
+          .filter(e=>r.contains(e)&&vis(e)&&!e.parentElement.closest(item)&&id(e)===thread);
         if(p.length!==1)return {...base,rows:[],ambiguous:p.length>1};
         const owner=p[0],btn=controls(owner), kids=[...owner.querySelectorAll(item)].filter(vis);
         const rows=kids.slice(0,1200).map(record);
@@ -210,12 +242,32 @@ export async function unseeBreadthPreview({
       while(scroll&&scroll!==document.body&&!(scroll.scrollHeight>scroll.clientHeight+1&&/auto|scroll/.test(getComputedStyle(scroll).overflowY)))scroll=scroll.parentElement;
       const b=scroll&&scroll!==document.body?scroll.getBoundingClientRect():null;
       const point=b?[Math.floor((Math.max(0,b.left)+Math.min(innerWidth,b.right))/2),Math.floor((Math.max(0,b.top)+Math.min(innerHeight,b.bottom))/2)]:null;
-      const rows=items.slice(0,1200).map(e=>({...record(e),pending:controls(e).length>0}));
-      const labels=[...r.querySelectorAll('span,div')].filter(e=>!e.children.length&&!e.closest(item)&&vis(e));
-      return {...base,rows,rendered:items.length,point:point&&scroll.contains(document.elementFromPoint(...point))?point:null,
-        position:scroll?[scroll.scrollTop,scroll.scrollHeight]:null,loading:labels.some(e=>/^\s*(加载中|正在加载)\s*$/.test(e.innerText)),
-        end:labels.some(e=>e.innerText.trim()==='暂时没有更多评论'),
+      // The first record and the tail anchor pin an append-only window. On drift, replay
+      // rather than resuming an index in an unrelated list. All identity records still dedupe.
+      const first=items.length?id(items[0]):null;
+      let start=0;
+      if(cursor?.anchor&&cursor.first===first&&cursor.index>=0&&cursor.index<items.length&&
+         id(items[cursor.index])===cursor.anchor){
+        start=Math.max(0,cursor.index-7);
+      }
+      const end=Math.min(items.length,start+48);
+      const rows=items.slice(start,end).filter(vis).map(e=>({...record(e),pending:controls(e).length>0}));
+      const nextCursor=end?{first,index:end-1,anchor:id(items[end-1])}:null;
+      // Loading/footer labels occur outside comment branches. Bound the lookup by scanning
+      // the tail wrappers only, never traversing all the text/controls of thousands of rows.
+      const labels=[], pending=[r];
+      for(let i=0;pending.length&&i<80;i++){
+        const e=pending.pop();
+        if(e.matches(item))continue;
+        if(!e.children.length){if(vis(e))labels.push(e.innerText.trim());continue;}
+        const few=[];
+        for(let x=e.lastElementChild,j=0;x&&j<6;x=x.previousElementSibling,j++)few.unshift(x);
+        pending.push(...few);
+      }
+      return {...base,rows,rendered:items.length,more:end<items.length,nextCursor,point:point&&scroll.contains(document.elementFromPoint(...point))?point:null,
+        position:scroll?[scroll.scrollTop,scroll.scrollHeight]:null,loading:labels.some(e=>/^(加载中|正在加载)$/.test(e)),
+        end:labels.includes('暂时没有更多评论'),
         unresolved:rows.filter(x=>!x.id||!x.sender||!x.body||x.truncated).length};
-    },thread);
+    },{thread,cursor});
   }
 }

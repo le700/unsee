@@ -78,3 +78,80 @@ test('a thrown checkpoint acknowledgement is not retried blindly',async()=>{
   assert.equal(saves,1);
   assert.deepEqual(f.opens,[]);
 });
+
+test('cold browser hydration keeps formerly unloaded parents pending',async()=>{
+  const f=fixture();await unseeBreadthPreview({...f.opts,replyActions:1});
+  const resume=f.writes.at(-1);
+  let scrolls=0;
+  const read=f.opts.read;
+  f.opts.read=async id=>{
+    if(!id)return {...await read(id),end:false,point:[10,10]};
+    if(scrolls<2)return {target,author,rows:[]};
+    return read(id);
+  };
+  const out=await unseeBreadthPreview({...f.opts,replyActions:1,resume,scroll:async()=>{scrolls++;}});
+  assert.equal(out.hydrationScrolls,2);
+  assert.deepEqual(f.opens,['a','b']);
+  assert.deepEqual(f.writes.at(-1).queue,['c','a','b']);
+});
+test('an unloaded parent survives the total hydration budget without being marked a failure',async()=>{
+  const f=fixture();await unseeBreadthPreview({...f.opts,replyActions:1});
+  const resume=f.writes.at(-1);
+  f.opts.read=async id=>id?{target,author,rows:[]}:{target,author,rows:[],point:[1,1]};
+  const out=await unseeBreadthPreview({...f.opts,resume,scroll:async()=>{}});
+  assert.equal(out.hydrationScrolls,16);
+  assert.equal(out.replyStop,'waiting_for_parent_page');
+  assert.equal(out.retry,0);
+  assert.equal(out.queued,3);
+  assert.deepEqual(f.opens,['a']);
+});
+test('static Dot entry scopes breadth snapshots away from strict capture bindings',async()=>{
+  const text=execFileSync(process.execPath,['cua/build.mjs','breadth-preview-cell'],{encoding:'utf8'});
+  assert.match(text,/function unseeDotBreadthRun/);
+  assert.match(text,/'breadth-'\+runId/);
+  assert.match(text,/\[target,viewerHandle,topLimit,'unsee-breadth-preview-v1'\]/);
+});
+
+test('one transport timeout is recovered after a verified save and viewer recheck',async()=>{
+  const f=fixture(),r=f.opts.read;
+  let checks=0,tries=0;
+  f.opts.preflight=async()=>{checks++;return true;};
+  f.opts.read=async id=>{
+    if(id==='a'&&tries++===0)throw Error('Runtime.evaluate timed out');
+    return r(id);
+  };
+  const out=await unseeBreadthPreview({...f.opts,replyActions:1});
+  assert.equal(out.browserRetries,1);
+  assert.equal(out.replies,1);
+  assert.ok(checks>=3);
+});
+
+test('generated Dot entry saves and reloads the breadth-only revision through the real adapter',async()=>{
+  const text=execFileSync(process.execPath,['cua/build.mjs','breadth-preview-cell'],{encoding:'utf8'});
+  const make=runInNewContext(text+'\nunseeDotBreadthRun;',{Date,Math},{codeGeneration:{strings:false,wasm:false}});
+  const page='https://fixture.chatgpt.site/dot',viewerURL='https://www.douyin.com/user/self';
+  let revision=0,stored=null,input=null,reply=null,scans=0;
+  const checkpoint={id:'checkpoint',url:async()=>page,playwright:{
+    getByLabel:n=>({fill:async v=>{
+      if(n==='任务 ID')assert.equal(v,'breadth-demo');
+      if(n==='指令')input=JSON.parse(v);
+    }}),
+    getByRole:()=>({click:async()=>{
+      assert.equal(input.binding,JSON.stringify([target,'fixture',1,'unsee-breadth-preview-v1']));
+      if(input.op==='save'){assert.equal(input.base,revision);stored=input.snapshot;revision++;}
+      reply=JSON.stringify({nonce:input.nonce,run:'breadth-demo',revision,snapshot:stored});
+    }}),
+    locator:()=>({filter:()=>({waitFor:async()=>{},textContent:async()=>reply})}),
+  }};
+  const tabs={workTab:{id:'work',url:async()=>target,playwright:{evaluate:async()=>{
+    scans++;return {target,author,rows:[row('a')],rendered:1,end:true};
+  }}},viewerTab:{id:'viewer',playwright:{evaluate:async()=>({path:viewerURL,handles:['fixture']})}}};
+  const req={target,viewerHandle:'fixture',runId:'demo',topLimit:1};
+  const before=await make(tabs,req,checkpoint,page).run({budgetMs:12000});
+  const after=await make(tabs,req,checkpoint,page).run({budgetMs:12000});
+  assert.equal(before.top,1);
+  assert.equal(after.top,1);
+  assert.equal(scans,1);
+  assert.equal(JSON.parse(stored).readyForExecution,false);
+  assert.ok(revision>=2);
+});

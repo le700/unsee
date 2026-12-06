@@ -107,3 +107,29 @@ function unseeDotCapture(tabs, request, checkpointTab, checkpointUrl) {
   }
   return {next,run};
 }
+
+// Separate, explicitly preview-only persistence; never reads or overwrites strict capture journals.
+function unseeDotBreadthRun(tabs, request, checkpointTab, checkpointUrl) {
+  const {target, viewerHandle, runId}=request??{};
+  const work=tabs?.workTab, viewer=tabs?.viewerTab;
+  if(!work?.id||!viewer?.id||!checkpointTab?.id||
+     new Set([work.id,viewer.id,checkpointTab.id]).size!==3||
+     !/^https:\/\/www\.douyin\.com\/(note|video)\/\d+$/.test(target??'')||
+     !/^[\p{L}\p{N}_.-]{1,48}$/u.test(viewerHandle??'')||
+     !/^[A-Za-z0-9_-]{1,100}$/.test(runId??''))throw Error('invalid_breadth_dot_request');
+  const topLimit=request.topLimit??1000;
+  const journal=unseeDotCheckpoint(checkpointTab,checkpointUrl,'breadth-'+runId,
+    JSON.stringify([target,viewerHandle,topLimit,'unsee-breadth-preview-v1']));
+  let active=false;
+  return {async run({budgetMs,topBudgetMs,replyActions}={}){
+    if(active)throw Error('breadth_dot_already_running');
+    active=true;
+    try{
+      const preflight=async()=> (await unseeAgentPreflight(work,viewer,{target,viewerHandle})).viewerPinned===true;
+      if(!await preflight())throw Error('breadth_preflight_failed');
+      const resume=await journal.load();
+      return await unseeBreadthPreview({tab:work,target,topLimit,resume,preflight,budgetMs,topBudgetMs,
+        replyActions,save:s=>journal.save(s)});
+    }finally{active=false;}
+  }};
+}
