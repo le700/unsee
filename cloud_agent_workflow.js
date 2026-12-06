@@ -29,17 +29,21 @@ async function unseePrepareSelection(inputTabs, request, recovery={}) {
   const check=await unseeAgentPreflight(tabs.workTab,tabs.viewerTab,{target,viewerHandle});
   if (!check.viewerPinned) throw Error('verified_viewer_required');
   const durable=typeof recovery.journal==='function';
-  const saved=durable?await recovery.journal(runId,'scan-load'):null;
+  const saved=durable?await recovery.journal(runId,'scan-load'):recovery.resume?{snapshot:recovery.resume}:null;
   if(saved&&(saved.snapshot?.target!==target||saved.snapshot?.maxComments!==maxComments))throw Error('scan_checkpoint_source_changed');
   let author=saved?.snapshot.author;
   const pin=snapshot=>{
     if(snapshot.target!==target||snapshot.maxComments!==maxComments||(author&&snapshot.author!==author))throw Error('scan_checkpoint_source_changed');
     author=snapshot.author;
   };
-  const scanOptions={maxComments,resume:saved?.snapshot,checkpoint:async(snapshot,metrics)=>{
+  const scanOptions={maxComments,sliceMs:recovery.sliceMs,maxSliceActions:recovery.maxSliceActions,resume:saved?.snapshot,checkpoint:async(snapshot,metrics)=>{
     pin(snapshot);
     scanOptions.resume=snapshot;
-    if(durable)await recovery.journal(runId,'scan-save',{snapshot,metrics});
+    if(durable){
+      const result=await recovery.journal(runId,'scan-save',{snapshot,metrics});
+      if(snapshot.stopReason==='slice_paused'&&(result===false||result?.saved===false))
+        throw Error('capture_slice_not_saved');
+    }
     else if(recovery.checkpoint)await recovery.checkpoint(snapshot,metrics);
   }};
   const capture=()=>unseeCaptureCloudComments(tabs.workTab,target,scanOptions);
@@ -63,6 +67,11 @@ async function unseePrepareSelection(inputTabs, request, recovery={}) {
     scan=await capture();
   }
   pin(scan);
+  if(scan.stopReason==='slice_paused'){
+    return Object.freeze({status:'slice_paused',target,observedComments:scan.commentEvidence.rows.length,
+      verifiedComments:scan.captureState.verified,phase:scan.captureState.auditGoal?'audit':'capture',
+      ...(durable?{}:{resume:scan})});
+  }
   if (scan.rowsRemovedObserved!==false) throw Error('comment_scan_not_ready');
   const view=unseeBuildIntentPrompt(scan,{target,criteria,protectProfiles,maxComments});
   let launched=false;

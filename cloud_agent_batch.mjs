@@ -134,7 +134,12 @@ export function withBatchJournal(folder, viewerHandle, fn) {
           !['bounded','observed_end'].includes(snapshot.scanStatus))throw Error('invalid_scan_checkpoint');
         const old=this.loadScan(id);
         if(old&&(old.snapshot.target!==snapshot.target||old.snapshot.author!==snapshot.author||old.snapshot.maxComments!==snapshot.maxComments))throw Error('scan_checkpoint_source_changed');
-        if(old&&old.snapshot.scanStatus==='observed_end'&&snapshot.scanStatus!=='observed_end')return false;
+        if(old?.snapshot.scanStatus==='observed_end'&&snapshot.scanStatus!=='observed_end'){
+          const previous=old.snapshot.commentEvidence.rows;
+          // Rechecking a previously completed run can span multiple tool calls.
+          if(snapshot.stopReason!=='slice_paused'||snapshot.captureState?.version!==2||
+             previous.some((r,i)=>JSON.stringify(r)!==JSON.stringify(snapshot.commentEvidence.rows[i])))return false;
+        }
         if(old&&snapshot.scanStatus!=='observed_end'&&old.snapshot.commentEvidence.rows.length>snapshot.commentEvidence.rows.length)return false;
         const record=JSON.stringify({snapshot,metrics});
         if(record.length>Math.max(6_000_000,limit*6500))throw Error('scan_checkpoint_too_large');

@@ -132,6 +132,9 @@ test('keeps largest partial scan across restart and protects it by viewer',()=>{
     assert.throws(()=>withBatchJournal(folder,'different',j=>j.loadScan('flow')),/viewer_mismatch/);
     assert.equal(withBatchJournal(folder,request.viewerHandle,j=>j.saveScan('flow',scan,{})),true);
     assert.equal(withBatchJournal(folder,request.viewerHandle,j=>j.saveScan('flow',partial,{})),false);
+    const rechecking={...partial,stopReason:'slice_paused',captureState:{version:2}};
+    assert.equal(withBatchJournal(folder,request.viewerHandle,j=>j.saveScan('flow',rechecking,{})),true);
+    assert.equal(withBatchJournal(folder,request.viewerHandle,j=>j.loadScan('flow')).snapshot.stopReason,'slice_paused');
   }finally{rmSync(folder,{recursive:true,force:true});}
 });
 
@@ -193,6 +196,22 @@ test('a changed target handle stops before the confirmation click',async()=>{
   assert.equal(clicks,0);
 });
 
+// Each iteration represents a separate managed browser tool invocation.
+async function prepareSlices(h,req,receipts=[]){
+  for(let i=0;i<200;i++){
+    const result=await h.prepare(req);
+    if(result.status!=='slice_paused')return result;
+    assert.equal(result.execute,undefined);
+    const saved=await h.host.journal(req.runId,'scan-load');
+    assert.equal(saved.snapshot.stopReason,'slice_paused');
+    assert.equal(saved.snapshot.captureState.verified,result.verifiedComments);
+    assert.ok(saved.metrics.actions<=(h.host.maxSliceActions??4));
+    assert.ok(saved.metrics.samples<=32);
+    receipts.push(result);
+  }
+  assert.fail('capture made no bounded progress');
+}
+
 test('custom 10000 runs through scanner, prompt batches, durable freeze and author-last',async t=>{
   const size=10000, rows=Array.from({length:size},(_,i)=>row(i+1,
     i===0||i===size-2?peer:i===size-1?other:user('test'+i),'Test','text '+(i+1),
@@ -217,13 +236,15 @@ test('custom 10000 runs through scanner, prompt batches, durable freeze and auth
   await assert.rejects(()=>capture(tab,target,{maxComments:null}),/invalid_max_comments/);
   const h=harness({workTab:tab,capture});
   t.after(h.cleanup);
-  await assert.rejects(()=>h.prepare({...request,maxComments:size}),/intent_scan_incomplete/);
+  await assert.rejects(()=>prepareSlices(h,{...request,maxComments:size}),/intent_scan_incomplete/);
   const interruptedScan=(await h.host.journal(request.runId,'scan-load')).snapshot;
   assert.equal(interruptedScan.commentEvidence.rows.length,1093);
   assert.deepEqual(h.approvals,[]);
   starts.length=0;
 
-  const ready=await h.prepare({...request,maxComments:size});
+  const receipts=[];
+  const ready=await prepareSlices(h,{...request,maxComments:size},receipts);
+  assert.ok(receipts.some(r=>r.phase==='audit'&&r.verifiedComments<size));
   assert.equal(starts[0],1093);
   assert.equal(ready.coverage,'requested_comment_limit');
   assert.equal(ready.observedComments,size);
@@ -267,20 +288,24 @@ test('managed reload replays bounded DOM samples through normal controls and det
     <div data-e2e="comment-list" style="height:160px;overflow:auto"></div><script>
     const list=document.querySelector('div');let count=0;
     function row(i) {
-      const e=document.createElement('article');e.dataset.e2e='comment-item';e.dataset.commentId='r'+i;
-      e.innerHTML='<a href="/user/p'+i+'">speaker</a><span data-e2e="comment-text">body '+i+'</span>';
+      const e=document.createElement('article');e.dataset.e2e='comment-item';
+      e.innerHTML='<a href="/user/p'+i+'">speaker</a><span data-e2e="comment-text">body '+i+'</span><span data-e2e="video-comment-more"><i id="tooltip_'+i+'">menu</i></span>';
       return e;
     }
     const first=row(1);list.append(first);count=1;
     const button=document.createElement('button');button.innerText='展开 2 条回复';first.append(button);
-    button.onclick=()=>{button.replaceWith(row(2),row(2));count++;};
+    button.onclick=()=>{
+      const reply=row(2),deep=document.createElement('button');deep.innerText='查看更多回复';
+      deep.onclick=()=>{deep.replaceWith(row(3));count++;};
+      reply.append(deep);button.replaceWith(reply,row(2));count++;
+    };
     function advance(){let stop=Math.min(10000,count<1093?Math.min(1093,count+256):count+512);
       while(count<stop)list.append(row(++count));}
     list.addEventListener('wheel',()=>{
-      const initial=count===2;advance();
+      const initial=count===3;advance();
       if(initial){
         const third=list.children[1], fourth=list.children[2];
-        if(window.drift==='text')third.lastChild.textContent='changed';
+        if(window.drift==='text')third.querySelector('[data-e2e="comment-text"]').textContent='changed';
         if(window.drift==='parent')first.append(third);
         if(window.drift==='order')list.insertBefore(fourth,third);
         if(window.drift==='missing')third.remove();
@@ -288,7 +313,9 @@ test('managed reload replays bounded DOM samples through normal controls and det
     });
     </script>`;
   await page.route('**/*',r=>r.request().url()===target?r.fulfill({contentType:'text/html',body:html}):r.abort());
+  await page.addInitScript(()=>Object.defineProperty(window,'performance',{value:undefined}));
   await page.goto(target);
+  assert.equal(await page.evaluate(()=>typeof performance),'undefined');
   let maxRows=0,maxNodes=0,wheels=0,interrupt=true,changed=null;
   const workTab={id:'work',url:async()=>page.url(),playwright:{
     locator:s=>page.locator(s),
@@ -306,17 +333,23 @@ test('managed reload replays bounded DOM samples through normal controls and det
   }};
   const h=harness({workTab,capture});t.after(h.cleanup);
   const req={...request,maxComments:10000};
-  await assert.rejects(()=>h.prepare(req),/intent_scan_incomplete/);
+  h.host.maxSliceActions=1;
+  const receipts=[];
+  await assert.rejects(()=>prepareSlices(h,req,receipts),/intent_scan_incomplete/);
+  assert.equal(receipts[0].observedComments,1);
+  assert.equal(receipts[1].observedComments,2);
   const saved=(await h.host.journal(req.runId,'scan-load')).snapshot;
   assert.equal(saved.commentEvidence.rows.length,1093);
   assert.equal(saved.commentEvidence.rows[1].parentRef,'c1');
-  await page.locator('article').last().evaluate(e=>e.dataset.commentId='changed');
+  assert.equal(saved.commentEvidence.rows[1].rowId,'tooltip_2');
+  assert.equal(saved.commentEvidence.rows[2].parentRef,'c2');
+  await page.locator('article').last().locator('i').evaluate(e=>e.id='tooltip_changed');
   await assert.rejects(()=>h.prepare(req),/comment_cursor_mismatch/);
   interrupt=false;
   for(changed of ['text','parent','order','missing']){
     await page.reload();
     await page.evaluate(mode=>window.drift=mode,changed);
-    await assert.rejects(()=>h.prepare(req),/comment_(evidence_changed|prefix_changed)/);
+    await assert.rejects(()=>prepareSlices(h,req),/comment_(evidence_changed|prefix_changed|cursor_mismatch)/);
     assert.deepEqual(h.approvals,[]);
   }
   await page.reload();
@@ -324,7 +357,7 @@ test('managed reload replays bounded DOM samples through normal controls and det
     gate.textContent='访问受限';document.body.append(gate);});
   await assert.rejects(()=>h.prepare(req),/site_restriction_visible/);
   changed=null;await page.reload();wheels=0;
-  const ready=await h.prepare(req);
+  const ready=await prepareSlices(h,req);
   assert.equal(ready.observedComments,10000);
   assert.ok(wheels>4);assert.ok(maxRows<=32);assert.ok(maxNodes<=640);
   assert.deepEqual(h.approvals,[]);
@@ -341,8 +374,28 @@ test('default budget accepts the verified end at exactly 1000 and rejects overfl
         const i=start+j;return {...row(i+1,peer,'Peer','text '+i),path:[i],parentPath:null,domId:'r'+(i+1)};
       }),count:size,replies:0,position:null,gate:false,busy:false,end:!n};
     }}};
-    const scan=await capture(tab,target);
+    let scan;
+    do{scan=await capture(tab,target,{resume:scan});}while(scan.stopReason==='slice_paused');
     assert.equal(scan.stopReason,size===1000?'observed_end_marker':'evidence_cap');
     assert.equal(scan.commentEvidence.rows.length,1000);
   }
+});
+
+test('short slices return a checkpoint on elapsed host time before the first UI action',async()=>{
+  let now=0,actions=0,saves=0;
+  const src=readFileSync(new URL('../cloud_agent_comment_capture.js',import.meta.url),'utf8');
+  const capture=runInNewContext(src+'\nunseeCaptureCloudComments;',{Date:{now:()=>now}});
+  const handles={count:async()=>1,filter(){return this;},first(){return this;},waitFor:async()=>{}};
+  const tab={id:'work',url:async()=>target,playwright:{locator:()=>handles,evaluate:async()=>{
+    now+=2000;
+    return {source:target,authors:[author],entries:[{...row(1,peer,'Peer','text'),path:[0],parentPath:null}],
+      cursor:[],count:8000,replies:1,button:'button',position:null,gate:false,busy:false,end:false};
+  }},scroll:async()=>{actions++;}};
+  const snapshot=await capture(tab,target,{maxComments:10000,sliceMs:2000,
+    checkpoint:async(s,m)=>{
+      saves++;assert.equal(m.elapsedMs,2000);assert.equal(m.actions,0);
+      assert.equal(s.captureState.verified,1);
+    }});
+  assert.equal(snapshot.stopReason,'slice_paused');assert.equal(saves,1);assert.equal(actions,0);
+  assert.throws(()=>buildManagedBatch({...request,mode:'all'},snapshot),/comment_scan_not_ready/);
 });

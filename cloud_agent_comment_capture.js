@@ -2,22 +2,24 @@
  * visible expand/scroll controls. Load this file as JS in the Agent's cloud
  * browser tool, not in the page or browser DevTools. */
 async function unseeCaptureCloudComments(tab, target, options={}) {
+  const started=Date.now();
   const W=/^https:\/\/www\.douyin\.com\/(video|note)\/\d+$/;
   const P=/^https:\/\/www\.douyin\.com\/user\/(?!self$)[\w-]+$/;
   if (!W.test(target) || await tab.url()!==target) throw Error('wrong_source_tab');
   const explicit=options.maxComments!==undefined;
   const maxComments=explicit?options.maxComments:1000;
   if(!Number.isSafeInteger(maxComments)||maxComments<1||maxComments>20000)throw Error('invalid_max_comments');
-  const checkpointStride=explicit?Math.max(25,Math.ceil(maxComments/30)):25;
-  const maxSteps=explicit?Math.max(180,maxComments*4):180;
-  const maxTime=explicit?Math.max(240000,Math.min(7200000,maxComments*450)):240000;
+  const sliceMs=options.sliceMs??10000, maxActions=options.maxSliceActions??4;
+  if(!Number.isSafeInteger(sliceMs)||sliceMs<1||sliceMs>15000||
+     !Number.isSafeInteger(maxActions)||maxActions<1||maxActions>8)throw Error('invalid_capture_slice');
+  let actions=0,samples=0;
   const root='[data-e2e="comment-list"],.comment-mainContent';
   const item='[data-e2e="comment-item"],.comment-item';
   const roots=tab.playwright.locator(root).filter({visible:true});
   if (!await roots.count()) {
     const badge=tab.playwright.getByText(/^评论\s*[(（][\d.]+万?[)）]$/).filter({visible:true});
     if (await badge.count()!==1) throw Error('comment_entry_unavailable');
-    await badge.click({timeout:5000});
+    await badge.click({timeout:5000});actions++;
   }
   await roots.first().waitFor({state:'visible',timeout:9000});
   const saved=options.resume;
@@ -30,23 +32,27 @@ async function unseeCaptureCloudComments(tab, target, options={}) {
     if(r.ref!=='c'+(rows.length+1)||byKey.has(identity(r))||r.ambiguous)throw Error('invalid_scan_checkpoint');
     byKey.set(identity(r),r); rows.push(r);
   }
-  const counts=new Set(saved?.captureState?.counts??[]), started=Date.now();
-  const resumable=saved?.stopReason==='browser_interrupted'||saved?.stopReason==='scan_in_progress'?saved.captureState:null;
-  const state=resumable?.tabId===tab.id?resumable:null;
-  let cursor=state?.cursor??null, documentId=state?.documentId??null;
+  const counts=new Set(saved?.captureState?.counts??[]);
+  const resumable=['browser_interrupted','scan_in_progress','slice_paused'].includes(saved?.stopReason)?saved.captureState:null;
+  const state=resumable?.version===2&&resumable.tabId===tab.id?resumable:null;
+  let cursor=state?.cursor??null;
   let verified=state?.verified??0, auditGoal=state?.auditGoal??null;
   let auditing=!!auditGoal, sawEnd=state?.sawEnd??false, sawBusy=state?.sawBusy??false;
   let anchor=state?.anchor??null;
   for(const [path,ref] of state?.parents??[])paths.set(path,ref);
-  let author=saved?.author??null,sample,lastSaved=-25,phase='sample',stable=0,lastSignature='',capped=false,reason='scan_budget_exhausted';
+  let author=saved?.author??null,sample,phase='sample',stable=state?.stable??0,
+    lastSignature=state?.lastSignature??'',capped=false,reason='slice_paused';
+  let checkingResume=!!state, replayFloor=state?.replayFloor??null;
+  let witnesses=state?.witnesses??[];
+
   let timedOut=false;
   if(explicit&&verified===maxComments){rewind();auditing=true;auditGoal='requested_comment_limit';}
   function rewind(){
     cursor=null; anchor=null; verified=0; paths.clear(); stable=0; lastSignature='';
-    sawEnd=false; sawBusy=false;
+    sawEnd=false; sawBusy=false; witnesses=[];
   }
   async function capture() {
-    return tab.playwright.evaluate(({root,item,cursor,documentId,anchor,limit})=>{
+    return tab.playwright.evaluate(({root,item,cursor,anchor,checks,limit})=>{
       const visible=e=>!!e?.getClientRects().length&&!e.closest('[hidden],[aria-hidden="true"]')&&
         getComputedStyle(e).visibility==='visible';
       const all=(e,s)=>{
@@ -57,19 +63,13 @@ async function unseeCaptureCloudComments(tab, target, options={}) {
       const region=all(document,root);
       const leaf=region.filter(r=>!region.some(s=>s!==r&&r.contains(s)));
       if (leaf.length!==1) throw Error('ambiguous_comment_list');
-      const r=leaf[0],href=a=>a.origin+a.pathname, epoch=performance.timeOrigin;
-      if(documentId!==null&&documentId!==epoch)return {reset:true};
+      const r=leaf[0],href=a=>a.origin+a.pathname;
       const at=path=>path.reduce((e,i)=>e?.children[i],r);
-      if(anchor){
-        const e=at(anchor.path);
-        if(!e?.matches(item)||e.getAttribute('data-comment-id')!==anchor.id)
-          throw Error('comment_cursor_mismatch');
-      }
       const authorSelector='[data-e2e*="video-author"],[data-e2e*="note-author"],[data-e2e="video-detail-author"],[data-e2e="video-info-author"],[data-e2e="user-info"],.user-info';
       const authors=[...new Set(all(document,':is('+authorSelector+'):not(:is('+root+','+item+') *)')
         .flatMap(e=>[e.closest('a[href]'),...all(e,'a[href]')])
         .filter(e=>visible(e)&&e.pathname.startsWith('/user/')).map(href))];
-      function readRow(e){
+      function readRow(e,identityOnly=false){
         // Skip nested comment subtrees even when a parent has thousands of replies.
         const owned=[],stack=[[e,0]];
         let nodes=0;
@@ -83,6 +83,17 @@ async function unseeCaptureCloudComments(tab, target, options={}) {
           if(owned.length>=256)throw Error('comment_row_too_complex');
           owned.push(n);stack.push([n,0]);
         }
+        let rowId=e.getAttribute('data-comment-id');
+        if(!rowId){
+          const menuIds=owned.filter(n=>{
+            if(!n.matches('[id^="tooltip_"]'))return false;
+            const menu=n.closest('[data-e2e="video-comment-more"]');
+            return menu?.closest(item)===e&&visible(menu);
+          });
+          if(menuIds.length>1)throw Error('ambiguous_comment_identity');
+          rowId=menuIds[0]?.id??null;
+        }
+        if(identityOnly)return rowId;
         const own=s=>owned.filter(a=>a.matches(s)&&visible(a));
         const content=own('.FduGc_lz,[data-e2e="comment-content"],[data-e2e="comment-text"]')[0];
         const links=own('a[href*="/user/"]').filter(a=>!content?.contains(a));
@@ -97,11 +108,27 @@ async function unseeCaptureCloudComments(tab, target, options={}) {
         const media=content?own('img,video,audio,canvas').filter(x=>content.contains(x)):[];
         const txt=(content?.innerText??'').trim().replace(/\s*(作者赞过|作者回复过)\s*$/u,'')+
           media.map(x=>(x.getAttribute('alt')??'').slice(0,5001)).join('');
-        const rowId=e.getAttribute('data-comment-id')||own('[data-e2e="video-comment-more"] [id^="tooltip_"]')[0]?.id||null;
         if(rowId?.length>256||from&&href(from).length>2048)throw Error('comment_identity_too_long');
         return {rowId,sender:from?href(from):null,senderLabel:labels.find(a=>from&&href(a)===href(from))?.innerText.trim().slice(0,120)??null,
           body:{kind:txt?(media.length?'text_with_media':'text'):(media.length?'media_only':'unavailable'),
-            text:txt.slice(0,5000)||null,truncated:txt.length>5000},domId:e.getAttribute('data-comment-id')};
+            text:txt.slice(0,5000)||null,truncated:txt.length>5000}};
+      }
+      // On re-entry compare a bounded overlap (including thread ancestors)
+      // with journal evidence. Missing DOM position requires prefix replay.
+      for(const check of checks){
+        const e=at(check.path);
+        if(!e?.matches(item)||!visible(e))return {reset:true};
+        const observed=readRow(e);
+        const parent=check.parentPath===null?null:at(check.parentPath);
+        if(e.parentElement.closest(item)!==parent||(parent&&readRow(parent,true)!==check.parentId)||observed.rowId!==check.rowId||
+           observed.sender!==check.sender||observed.body.kind!==check.body.kind||
+           observed.body.text!==check.body.text||observed.body.truncated!==check.body.truncated)
+          throw Error('comment_cursor_mismatch');
+      }
+      if(anchor&&!checks.length){
+        const e=at(anchor.path);
+        if(!e?.matches(item)||!visible(e))throw Error('comment_cursor_mismatch');
+        if(anchor.id&&readRow(e,true)!==anchor.id)throw Error('comment_cursor_mismatch');
       }
       // A DOM path is local to this document. Each call walks at most 640
       // elements and returns at most 32 evidence records.
@@ -131,27 +158,30 @@ async function unseeCaptureCloudComments(tab, target, options={}) {
       const point=box?[Math.floor((Math.max(0,box.left)+Math.min(innerWidth,box.right))/2),Math.floor((Math.max(0,box.top)+Math.min(innerHeight,box.bottom))/2)]:null;
       const count=all(document,'[data-e2e="comment-count"]').map(x=>x.innerText.trim()).find(x=>/^\d+$/.test(x));
       return {source:location.href,authors,entries,count:count===undefined?null:Number(count),replies:button?1:0,
-        cursor:path,button,documentId:epoch,visited,
+        cursor:path,button,visited,
         position:point&&panel.contains(document.elementFromPoint(...point))?{point,top:panel.scrollTop,max:panel.scrollHeight-panel.clientHeight}:null,
         gate:all(document,'[role="alert"],[role="dialog"],dialog').some(e=>/安全验证|验证码|操作频繁|请先登录|访问受限/.test(e.innerText)),
         busy,end};
-    },{root,item,cursor,documentId,anchor,limit:Math.min(32,Math.max(1,maxComments-verified))});
+    },{root,item,cursor,anchor,checks:checkingResume?witnesses.map(w=>{
+      const row=rows[Number(w.ref.slice(1))-1];
+      const parent=row.parentRef?rows[Number(row.parentRef.slice(1))-1]:null;
+      return {...w,parentId:parent?.rowId??null,rowId:row.rowId,sender:row.sender,body:row.body};
+    }):[],limit:Math.min(32-(checkingResume?witnesses.length:0),Math.max(1,maxComments-verified))});
   }
-  const emit=async (label,force=false)=>{
-    if(typeof options.checkpoint!=='function'||!author||!sample||
-       !force&&rows.length-lastSaved<checkpointStride)return;
-    const snapshot=exportScan(label);
-    await options.checkpoint(snapshot,{phase,rows:rows.length,visibleRows:sample.entries.length,
-      sampledNodes:sample.visited,pendingReplies:sample.replies,elapsedMs:Date.now()-started});
-    lastSaved=rows.length;
-  };
-  try { for(let i=0;i<=maxSteps&&Date.now()-started<maxTime;i++) {
+  if(checkingResume&&cursor&&(!anchor?.id||!witnesses.length)){
+    if(replayFloor!==null&&verified<=replayFloor)throw Error('comment_stable_anchor_unavailable');
+    replayFloor=verified;
+    rewind();
+  }
+  try { while(true) {
+    if(sample&&(Date.now()-started>=sliceMs||actions>=maxActions||samples>=32))break;
     phase='sample';
     if(await tab.url()!==target) throw Error('comment_source_changed');
     const next=await capture();
-    if(next.reset){rewind();documentId=null;continue;}
+    checkingResume=false;
+    if(next.reset){rewind();continue;}
+    samples++;
     sample=next;
-    documentId=sample.documentId;
     if(sample.source!==target)throw Error('comment_source_changed');
     if(sample.gate) throw Error('site_restriction_visible');
     if(sample.authors.length!==1||!P.test(sample.authors[0])||
@@ -176,12 +206,14 @@ async function unseeCaptureCloudComments(tab, target, options={}) {
         byKey.set(key,record);rows.push(record);verified++;
       }else if(!r.rowId)throw Error('ambiguous_comment_identity');
       paths.set(JSON.stringify(r.path),(old??record).ref);
-      anchor={path:r.path,id:r.domId};
+      anchor={path:r.path,id:r.rowId};
+      const witness={path:r.path,parentPath:r.parentPath,ref:(old??record).ref};
+      if(witnesses.length===4)witnesses.splice(1,1);
+      witnesses.push(witness);
     }
     if(capped){reason='evidence_cap';break;}
     cursor=sample.cursor;
     sawEnd ||= sample.end; sawBusy ||= sample.busy;
-    await emit('scan_in_progress');
     if(explicit&&verified===maxComments)reason='requested_comment_limit';
     else if(sawEnd&&!sample.replies&&!sawBusy&&!cursor.length){
       if(verified!==rows.length)throw Error('comment_prefix_missing');
@@ -189,15 +221,16 @@ async function unseeCaptureCloudComments(tab, target, options={}) {
     }
     if(reason==='requested_comment_limit'||reason==='observed_end_marker'){
       if(auditing){if(auditGoal!==reason)throw Error('comment_coverage_changed');capped=explicit&&verified===maxComments;break;}
-      auditGoal=reason;auditing=true;reason='scan_budget_exhausted';rewind();continue;
+      auditGoal=reason;auditing=true;reason='slice_paused';rewind();continue;
     }
     if(!sample.replies&&cursor.length)continue;
     if(!sample.replies&&!sample.position){reason='comment_scroll_unavailable';break;}
+    if(Date.now()-started>=sliceMs||actions>=maxActions)break;
     const signature=JSON.stringify([verified,anchor,sample.position?.top,sample.position?.max,sample.replies,sample.busy]);
     stable=lastSignature===signature?stable+1:0;
     lastSignature=signature;
     if(stable>=(explicit?12:3)){reason='comment_scan_stalled';break;}
-    sawEnd=false; sawBusy=false;
+    sawEnd=false; sawBusy=false;actions++;
     if(sample.replies){
       phase='expand_reply';
       const controls=roots.locator(sample.button)
@@ -218,15 +251,18 @@ async function unseeCaptureCloudComments(tab, target, options={}) {
     reason='browser_interrupted';
   }
   if(!sample||!author)throw Error('comment_scan_unavailable');
-  await emit(reason,true);
-  return exportScan(reason);
+  const snapshot=exportScan(reason);
+  if(typeof options.checkpoint==='function')await options.checkpoint(snapshot,{
+    phase,rows:rows.length,visibleRows:sample.entries.length,sampledNodes:sample.visited,
+    pendingReplies:sample.replies,samples,actions,elapsedMs:Date.now()-started});
+  return snapshot;
   function exportScan(reason){
   const out=rows.slice();
   return {target,author,...(explicit?{maxComments}:{}),scanStatus:reason==='observed_end_marker'?'observed_end':'bounded',
     stopReason:reason,displayedCommentTotal:counts.size===1?[...counts][0]:null,displayedCommentTotalChanged:counts.size>1,
     pendingReplyControls:sample.replies,pendingLoadingRowsCurrent:sawBusy?1:0,activeLoadingNow:sawBusy,
     unresolvedRowsCurrent:sample.entries.filter(r=>!P.test(r.sender)).length,rowsRemovedObserved:false,
-    captureState:{tabId:tab.id,timedOut,documentId,cursor,anchor,verified,auditGoal,sawEnd,sawBusy,parents:[...paths],counts:[...counts]},
+    captureState:{version:2,tabId:tab.id,timedOut,stable,lastSignature,witnesses,replayFloor,cursor,anchor,verified,auditGoal,sawEnd,sawBusy,parents:[...paths],counts:[...counts]},
     commentCandidates:[...new Set(out.map(r=>r.sender).filter(u=>u!==author))],
     commentEvidence:{format:'unsee-comment-evidence-v1',coverage:'observed_only',capped,accountWrites:0,rows:out}};
   }

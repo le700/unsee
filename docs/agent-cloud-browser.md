@@ -79,7 +79,11 @@ and batch-UI helpers. Open the user-supplied work in the cloud browser and call
 `unseePrepareSelection({workTab, viewerTab, profileTab}, request, host)`. The trusted
 request includes `runId`, the independently pinned `viewerHandle`, the user's
 `criteria`, explicit `includeAuthor` (boolean), and `protectProfiles` (array).
-The resulting object gives the Agent comment text, author labels, reply
+If the result has `status === "slice_paused"`, return control to the caller.
+Invoke preparation again in a **separate browser tool call** with the same
+request, tab and journal. The receipt includes the number of distinct comments,
+the current phase and the prefix length verified in that phase. Once preparation
+finishes, the resulting object gives the Agent comment text, author labels, reply
 references, and the selection prompt. Preparation never changes the account.
 Use the Agent to select comment refs, not names or profile URLs. Do not send
 the corpus to another service.
@@ -119,14 +123,20 @@ Pass recovery options as the third argument to `unseePrepareSelection`:
 
 - The same host used for execution must provide the durable journal at preparation. Its `scan-load` pins the previous source and author. The workflow sends `{snapshot,metrics}` on stdin to
   `node cloud_agent_batch.mjs STATE VIEWER scan-save RUN_ID`. It writes
-  periodically as new rows arrive and at completion/interruption, with the scan
+  at every slice return and at completion/interruption, with the scan
   phase, sampled node count, pending reply control in the current window and elapsed time. `scan-load` reads the last retained
   checkpoint; partial snapshots never authorize writes.
 - `replaceWorkTab(target, previous)` closes the failed Agent-owned tab
   and opens a new tab at the same source. The workflow makes at most one
   replacement. An evaluation timeout first gets one read-only retry in the existing
-  document. Its checkpoint carries the document identity, local DOM path, anchor,
-  verified prefix length, parent references and captured rows. After a reload the
+  tab. Each slice budgets 10 seconds of host time, 4 UI actions and 32 DOM samples.
+  The scanner checks these budgets between browser operations. A single pending
+  browser operation or journal write can extend the wall time. Set `sliceMs`
+  (1–15,000) and `maxSliceActions` (1–8) on the recovery host to shorten a call.
+  Direct scanner callers pass the returned snapshot as `options.resume`.
+  The scanner compares checkpoint evidence at the saved DOM paths, including
+  the row's own menu tooltip ID when it has no `data-comment-id`, its sender,
+  body and parent. If the saved position is unavailable, the
   reader follows visible expand controls and scrolls, comparing the saved prefix
   in order. A final bounded pass checks the collected evidence before selection.
   Each sample visits up to 640 list elements and parses up to 32 rows, each limited
