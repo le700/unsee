@@ -134,6 +134,19 @@ export function withBatchJournal(folder, viewerHandle, fn) {
         const chunks=db.prepare('SELECT chunk FROM capture_pieces WHERE '+scope+' ORDER BY idx').all(...keys);
         return JSON.parse(chunks.map(r=>r.chunk).join(''));
       },
+      recordCaptureCommit(id, audit) {
+        db.exec('CREATE TABLE IF NOT EXISTS capture_commits (run TEXT, viewer TEXT, revision INTEGER, audit TEXT, PRIMARY KEY(run,viewer,revision)) STRICT');
+        const pieces=db.prepare('SELECT chunk FROM capture_pieces WHERE run=? AND viewer=? AND binding=? AND base=? AND packet=? ORDER BY idx')
+          .all(id,key,audit.binding,audit.revision-1,audit.requestId);
+        audit.pieceDigests=pieces.map(p=>createHash('sha256').update(JSON.stringify(p.chunk)).digest('hex'));
+        audit.bytes=pieces.reduce((n,p)=>n+Buffer.byteLength(p.chunk),0);
+        db.prepare('INSERT INTO capture_commits VALUES (?,?,?,?)').run(id,key,audit.revision,JSON.stringify(audit));
+      },
+      captureAudit(id,revision) {
+        if (!db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='capture_commits'").get()) return null;
+        const row=db.prepare('SELECT audit FROM capture_commits WHERE run=? AND viewer=? AND revision=?').get(id,key,revision);
+        return row ? JSON.parse(row.audit) : null;
+      },
       clearCapturePieces(id,base) {
         db.prepare('DELETE FROM capture_pieces WHERE run=? AND viewer=? AND base<=?').run(id,key,base);
       },

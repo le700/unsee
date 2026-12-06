@@ -56,8 +56,13 @@ function restorePart(saved,part,rev,size=chunkSize){
   if(part*size>=json.length)throw Error('disk_restore_offset');
   return {part,parts:Math.ceil(json.length/size),chunk:json.slice(part*size,(part+1)*size)};
 }
-if(['status','part','part-wire','commit','piece'].includes(mode)){
+if(['status','part','part-wire','part-editor','commit','piece','audit'].includes(mode)){
   const output=withBatchJournal(folder,viewerHandle,j=>{
+    if(mode==='audit'){
+      const result=j.captureAudit(runId,Number(partNumber));
+      if(!result||result.binding!==binding)throw Error('capture_audit_missing');
+      const {pieceDigests,...counts}=result;return {...counts,pieces:pieceDigests.length};
+    }
     if(mode==='piece'){
       const p=JSON.parse(readFileSync(0,'utf8'));
       const saved=load(j),rev=revision(saved);
@@ -66,17 +71,25 @@ if(['status','part','part-wire','commit','piece'].includes(mode)){
          p.index<0||p.index>=p.total||typeof p.chunk!=='string'||!p.chunk.length||p.chunk.length>16000)
         throw Error('invalid_capture_piece');
       if(p.checksum!==undefined&&p.checksum!==unseePieceChecksum(p.chunk))throw Error('capture_piece_checksum');
-      if(rev===p.base+1&&saved.metrics?.hostRequestId===p.requestId)return receipt(saved);
+      if(rev===p.base+1&&saved.metrics?.hostRequestId===p.requestId){
+        const audit=j.captureAudit(runId,rev);
+        if(!audit||audit.pieceDigests.length!==p.total||audit.pieceDigests[p.index]!==fingerprint(JSON.stringify(p.chunk)))
+          throw Error('capture_piece_conflict');
+        return receipt(saved);
+      }
       if(rev!==p.base)throw Error('disk_revision_conflict');
       const packet=j.stageCapturePiece(runId,p);
       if(!packet)return {status:'piece_saved',base:rev,index:p.index,total:p.total,requestId:p.requestId};
       if(packet.requestId!==p.requestId||packet.binding!==p.binding||packet.base!==rev)throw Error('disk_packet_invalid');
       commit(j,packet);
+      j.recordCaptureCommit(runId,{revision:rev+1,binding,requestId:p.requestId,
+        committedAt:new Date().toISOString(),added:packet.rows.length,rows:packet.start+packet.rows.length,
+        verified:packet.header.captureState.verified,stopReason:packet.header.stopReason});
       j.clearCapturePieces(runId,rev);
     }
     if(mode==='commit')commit(j,JSON.parse(readFileSync(0,'utf8')));
     const saved=load(j);
-    return {...receipt(saved),...(mode.startsWith('part')?restorePart(saved,Number(partNumber),expectedRevision,mode==='part-wire'?1000:chunkSize):{})};
+    return {...receipt(saved),...(mode.startsWith('part')?restorePart(saved,Number(partNumber),expectedRevision,mode==='part-wire'?1000:mode==='part-editor'?6000:chunkSize):{})};
   });
   await new Promise(done=>process.stdout.write(JSON.stringify(output)+'\n',done));
   process.exit(0);
