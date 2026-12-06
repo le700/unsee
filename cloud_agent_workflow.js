@@ -36,14 +36,20 @@ async function unseePrepareSelection(inputTabs, request, recovery={}) {
     if(snapshot.target!==target||snapshot.maxComments!==maxComments||(author&&snapshot.author!==author))throw Error('scan_checkpoint_source_changed');
     author=snapshot.author;
   };
-  const scanOptions={maxComments,checkpoint:async(snapshot,metrics)=>{
+  const scanOptions={maxComments,resume:saved?.snapshot,checkpoint:async(snapshot,metrics)=>{
     pin(snapshot);
+    scanOptions.resume=snapshot;
     if(durable)await recovery.journal(runId,'scan-save',{snapshot,metrics});
     else if(recovery.checkpoint)await recovery.checkpoint(snapshot,metrics);
   }};
   const capture=()=>unseeCaptureCloudComments(tabs.workTab,target,scanOptions);
   let scan;
-  try { scan=await capture(); }
+  try {
+    scan=await capture();
+    if(scan.stopReason==='browser_interrupted'&&scan.captureState?.timedOut&&recovery.replaceWorkTab){
+      scan=await capture();
+    }
+  }
   catch(error){
     if(!unseeIsBrowserTransportError(error)||typeof recovery.replaceWorkTab!=='function')throw error;
   }

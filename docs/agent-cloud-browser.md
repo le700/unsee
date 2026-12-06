@@ -120,12 +120,18 @@ Pass recovery options as the third argument to `unseePrepareSelection`:
 - The same host used for execution must provide the durable journal at preparation. Its `scan-load` pins the previous source and author. The workflow sends `{snapshot,metrics}` on stdin to
   `node cloud_agent_batch.mjs STATE VIEWER scan-save RUN_ID`. It writes
   periodically as new rows arrive and at completion/interruption, with the scan
-  phase, reply count and elapsed time. `scan-load` reads the last retained
+  phase, sampled node count, pending reply control in the current window and elapsed time. `scan-load` reads the last retained
   checkpoint; partial snapshots never authorize writes.
 - `replaceWorkTab(target, previous)` closes the failed Agent-owned tab
   and opens a new tab at the same source. The workflow makes at most one
-  automatic read-only rescan. It revalidates all rows instead of assuming
-  a newly opened page kept the same pagination state. The requested limit
+  replacement. An evaluation timeout first gets one read-only retry in the existing
+  document. Its checkpoint carries the document identity, local DOM path, anchor,
+  verified prefix length, parent references and captured rows. After a reload the
+  reader follows visible expand controls and scrolls, comparing the saved prefix
+  in order. A final bounded pass checks the collected evidence before selection.
+  Each sample visits up to 640 list elements and parses up to 32 rows, each limited
+  to 1,024 child nodes, 256 owned elements and 5,000 returned body characters.
+  Ambiguous ownership, changed evidence or a missing prefix stops preparation. The requested limit
   stays pinned to the original run ID.
 - Provide `host.createProfileTab` to use a fresh profile tab per target.
   The workflow closes the previous profile tab and reloads the work tab
