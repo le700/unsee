@@ -1,0 +1,206 @@
+"use strict";
+/* Unsee Web — local, explainable rule engine. No network, no storage of comment text.
+   Built during Merry Shipmas (Dec 2026) on top of the pre-existing Unsee prototype.
+   It does NOT claim AI semantic detection: every hit shows the matched evidence. */
+
+const CATEGORIES = {
+  personal_attack: {
+    zh: "人身攻击", en: "Personal attacks",
+    patterns: ["蠢货","废物","傻逼","脑残","白痴","垃圾人","去死","丑八怪","没脑子","智障",
+      "idiot","stupid","moron","loser","kill yourself","you're trash","braindead"]
+  },
+  harassment: {
+    zh: "骚扰与挑衅", en: "Harassment & baiting",
+    patterns: ["滚出","闭嘴吧","有本事","敢不敢","别装了","装什么","你等着","人肉你","曝光你",
+      "shut up","get lost","come fight me","i know where you live","doxx"]
+  },
+  hate: {
+    zh: "歧视与仇恨表达", en: "Discrimination & hate speech",
+    patterns: ["这种人就该","劣等","不配活","滚回你们","低等人",
+      "inferior people","go back to your country","those people should"]
+  },
+  spam: {
+    zh: "广告与垃圾信息", en: "Ads & spam",
+    patterns: ["加微信","加我vx","私聊领取","免费领取","点击链接","赚钱项目","日入","刷单","代刷","优惠券领取","扫码进群",
+      "dm me for","free money","click the link","make money fast","crypto giveaway","check my profile"]
+  },
+  custom: { zh: "自定义过滤", en: "Custom filter", patterns: [] }
+};
+
+/* Contexts where a keyword hit is NOT auto-listed: quotation, reporting,
+   irony markers, or disagreement framing -> human review. */
+const REVIEW_MARKERS = ["他说","她说","有人骂","引用","“","”","\"","哈哈","/s","反讽","开玩笑","joking","quote","he said","she said"];
+
+const SAMPLE = [
+  { author: "灰格_示例", text: "我不同意这个观点，数据上好像对不上。", source: "main" },
+  { author: "银点_示例", text: "你真是个蠢货，这都不懂。", source: "reply" },
+  { author: "浅雾_示例", text: "有没有其他解释？想听听反方。", source: "main" },
+  { author: "推广小号_示例", text: "加微信免费领取资料，日入过千不是梦", source: "main" },
+  { author: "路人甲_示例", text: "刚才有人骂他是蠢货，我觉得太过分了。", source: "main" },
+  { author: "挑衅者_示例", text: "有本事别装了，滚出这个评论区", source: "reply" },
+  { author: "银点_示例", text: "闭嘴吧废物，没人想听你说话", source: "main" },
+  { author: "创作者本人_示例", text: "谢谢大家，理性讨论就好。", source: "main" }
+];
+
+function classifyComment(text, selected, customWords) {
+  const lower = String(text || "").toLowerCase();
+  const hits = [];
+  for (const key of selected) {
+    const cat = CATEGORIES[key];
+    if (!cat) continue;
+    const words = key === "custom" ? (customWords || []) : cat.patterns;
+    for (const w of words) {
+      if (w && lower.includes(String(w).toLowerCase())) {
+        hits.push({ category: key, evidence: w });
+        break; // one evidence per category is enough to explain
+      }
+    }
+  }
+  if (!hits.length) return { status: "keep", hits: [] };
+  const needsReview = REVIEW_MARKERS.some(m => lower.includes(m.toLowerCase()));
+  return { status: needsReview ? "review" : "match", hits };
+}
+
+/* Parse pasted text: one comment per line.
+   Accepted: "昵称：评论" / "昵称 | 评论" / "昵称 - 评论" / plain comment. */
+function parsePasted(raw) {
+  return String(raw || "").split(/\r?\n/).map(s => s.trim()).filter(Boolean).map(line => {
+    const m = line.match(/^([^：:|]{1,40})[：:|]\s*(.+)$/) || line.match(/^(.{1,40}?)\s+-\s+(.+)$/);
+    if (m) return { author: m[1].trim(), text: m[2].trim(), source: "main" };
+    return { author: "(unknown)", text: line, source: "main" };
+  });
+}
+
+function parseImport(name, content) {
+  if (/\.json$/i.test(name)) {
+    const data = JSON.parse(content);
+    const arr = Array.isArray(data) ? data : (data.comments || []);
+    return arr.map(c => ({
+      author: String(c.author || c.nickname || c.user || "(unknown)"),
+      text: String(c.text || c.comment || c.content || ""),
+      source: c.source === "reply" ? "reply" : "main"
+    })).filter(c => c.text);
+  }
+  // CSV: author,text[,source] with optional header
+  const lines = String(content).split(/\r?\n/).filter(l => l.trim());
+  const out = [];
+  for (const line of lines) {
+    const parts = line.split(",").map(s => s.trim().replace(/^"|"$/g, ""));
+    if (/^(author|nickname|user)$/i.test(parts[0])) continue;
+    if (parts.length >= 2) out.push({ author: parts[0] || "(unknown)", text: parts.slice(1, -1).join(",") || parts[1], source: /reply/i.test(parts[parts.length-1]) ? "reply" : "main" });
+  }
+  return out;
+}
+
+/* Dedupe confirmed accounts; author is protected by default. */
+function buildList(decisions, protectedAuthor) {
+  const byAuthor = new Map();
+  for (const d of decisions) {
+    if (d.decision !== "list") continue;
+    if (protectedAuthor && d.author === protectedAuthor) continue;
+    if (!byAuthor.has(d.author)) byAuthor.set(d.author, { author: d.author, evidence: [] });
+    byAuthor.get(d.author).evidence.push({ text: d.text, hits: d.hits, source: d.source });
+  }
+  return [...byAuthor.values()];
+}
+
+function toCSV(list) {
+  const esc = s => '"' + String(s).replace(/"/g, '""') + '"';
+  const rows = [["author","categories","evidence_comment","source"]];
+  for (const item of list) for (const e of item.evidence)
+    rows.push([item.author, e.hits.map(h => h.category).join(";"), e.text, e.source]);
+  return rows.map(r => r.map(esc).join(",")).join("\n");
+}
+
+if (typeof module !== "undefined") module.exports = { CATEGORIES, SAMPLE, classifyComment, parsePasted, parseImport, buildList, toCSV };
+
+/* ---------- browser UI ---------- */
+if (typeof document !== "undefined") {
+  const $ = id => document.getElementById(id);
+  let comments = [], results = [], lang = "zh";
+  const I18N = {
+    zh: { match:"命中", review:"待人工复核", keep:"保留", list:"加入清单", unlist:"移出清单",
+          none:"先粘贴评论、导入文件，或点「体验样例」。",
+          summary:(a,b,c)=>`共 ${a} 条 · 命中 ${b} 条 · 待复核 ${c} 条`,
+          listTitle:n=>`已确认清单（${n} 个账号，已去重）`, emptyList:"清单为空：在命中结果上点「加入清单」。",
+          authorProtected:"作者已保护，不会进入清单。" },
+    en: { match:"Match", review:"Needs review", keep:"Keep", list:"Add to list", unlist:"Remove",
+          none:"Paste comments, import a file, or try the sample.",
+          summary:(a,b,c)=>`${a} comments · ${b} matches · ${c} to review`,
+          listTitle:n=>`Confirmed list (${n} accounts, deduped)`, emptyList:"List is empty: add matches above.",
+          authorProtected:"The author is protected and never enters the list." }
+  };
+  const t = () => I18N[lang];
+
+  function selectedCats() {
+    return [...document.querySelectorAll(".cat:checked")].map(el => el.value);
+  }
+  function run() {
+    const custom = $("custom").value.split(/[,，\n]/).map(s => s.trim()).filter(Boolean);
+    const cats = selectedCats();
+    results = comments.map(c => ({ ...c, ...classifyComment(c.text, cats, custom),
+      decision: null }));
+    for (const r of results) r.decision = r.status === "match" ? "list" : "keep";
+    render();
+  }
+  function render() {
+    const box = $("results"); box.innerHTML = "";
+    if (!comments.length) { box.innerHTML = `<p class="muted">${t().none}</p>`; }
+    const m = results.filter(r => r.status === "match").length;
+    const rv = results.filter(r => r.status === "review").length;
+    $("summary").textContent = comments.length ? t().summary(comments.length, m, rv) : "";
+    for (const r of results) {
+      const div = document.createElement("div");
+      div.className = "card " + r.status;
+      const catLabel = r.hits.map(h => `${CATEGORIES[h.category][lang]}（“${h.evidence}”）`).join(" · ");
+      div.innerHTML = `<div class="meta"><strong></strong><span class="badge">${t()[r.status]}</span>
+        <span class="muted">${r.source === "reply" ? "↳ reply" : ""}</span></div>
+        <p class="text"></p>${catLabel ? `<p class="why">${catLabel}</p>` : ""}`;
+      div.querySelector("strong").textContent = r.author;
+      div.querySelector(".text").textContent = r.text;
+      const btn = document.createElement("button");
+      btn.textContent = r.decision === "list" ? t().unlist : t().list;
+      btn.onclick = () => { r.decision = r.decision === "list" ? "keep" : "list"; render(); };
+      div.appendChild(btn);
+      box.appendChild(div);
+    }
+    const list = buildList(results, $("author").value.trim());
+    $("listTitle").textContent = t().listTitle(list.length);
+    $("list").innerHTML = list.length
+      ? list.map(i => `<li><strong></strong> <span class="muted">×${i.evidence.length}</span></li>`).join("")
+      : `<li class="muted">${t().emptyList}</li>`;
+    [...$("list").querySelectorAll("strong")].forEach((el, i) => el.textContent = list[i].author);
+    $("exportBox").value = list.map(i => i.author).join("\n");
+    window._unseeList = list;
+  }
+  document.addEventListener("DOMContentLoaded", () => {
+    $("sample").onclick = () => { comments = SAMPLE.slice(); $("author").value = "创作者本人_示例"; run(); };
+    $("pasteBtn").onclick = () => { comments = parsePasted($("paste").value); run(); };
+    $("file").onchange = async e => {
+      const f = e.target.files[0]; if (!f) return;
+      comments = parseImport(f.name, await f.text()); run();
+    };
+    $("linkBtn").onclick = () => {
+      const v = $("link").value.trim();
+      $("linkNote").textContent = v
+        ? (lang === "zh" ? "已识别来源链接。静态页面无法直接读取评论区（不伪装实时抓取）：请把评论粘贴到下方或导入文件。"
+                          : "Link recognised. A static page cannot read the comment section directly (no fake live scraping): paste comments below or import a file.")
+        : "";
+    };
+    document.querySelectorAll(".cat").forEach(el => el.onchange = run);
+    $("custom").oninput = run; $("author").oninput = render;
+    $("copy").onclick = () => navigator.clipboard.writeText($("exportBox").value);
+    $("download").onclick = () => {
+      const blob = new Blob([toCSV(window._unseeList || [])], { type: "text/csv" });
+      const a = document.createElement("a");
+      a.href = URL.createObjectURL(blob); a.download = "unsee-list.csv"; a.click();
+      URL.revokeObjectURL(a.href);
+    };
+    $("lang").onclick = () => {
+      lang = lang === "zh" ? "en" : "zh";
+      document.querySelectorAll("[data-zh]").forEach(el => el.textContent = el.dataset[lang]);
+      render();
+    };
+    render();
+  });
+}

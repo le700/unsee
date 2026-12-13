@@ -1,0 +1,30 @@
+const assert = require("assert");
+const { classifyComment, parsePasted, parseImport, buildList, toCSV, SAMPLE } = require("../docs/app.js");
+const all = ["personal_attack","harassment","hate","spam","custom"];
+
+// sample flow
+const res = SAMPLE.map(c => ({ ...c, ...classifyComment(c.text, all, []) }));
+assert.strictEqual(res[0].status, "keep");
+assert.strictEqual(res[1].status, "match");
+assert.ok(res[1].hits.some(h => h.category === "personal_attack"));
+assert.strictEqual(res[3].status, "match"); // spam
+assert.strictEqual(res[4].status, "review"); // quoting someone else's insult
+assert.strictEqual(res[5].status, "match"); // harassment, multi-label ok
+// custom words
+assert.strictEqual(classifyComment("这剧透了结局", all, ["剧透"]).status, "match");
+assert.strictEqual(classifyComment("这剧透了结局", ["spam"], []).status, "keep");
+// parse pasted
+const p = parsePasted("小明：你好\n小红 | 蠢货\nplain line");
+assert.deepStrictEqual(p.map(x => x.author), ["小明","小红","(unknown)"]);
+// import json/csv
+assert.strictEqual(parseImport("a.json", JSON.stringify([{author:"A",text:"hi"}]))[0].author, "A");
+assert.strictEqual(parseImport("a.csv", "author,text,source\nB,hello,reply")[0].source, "reply");
+// dedupe + author protection
+const decisions = res.map(r => ({ ...r, decision: r.status === "match" ? "list" : "keep" }));
+decisions.push({ author: "创作者本人_示例", text: "蠢货", hits: [], source: "main", decision: "list" });
+const list = buildList(decisions, "创作者本人_示例");
+assert.ok(!list.some(i => i.author === "创作者本人_示例"));
+assert.strictEqual(list.filter(i => i.author === "银点_示例").length, 1);
+assert.strictEqual(list.find(i => i.author === "银点_示例").evidence.length, 2);
+assert.ok(toCSV(list).startsWith('"author"'));
+console.log("ALL TESTS PASS", { sample: res.map(r => r.status), list: list.map(i => i.author) });
