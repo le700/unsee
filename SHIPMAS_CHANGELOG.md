@@ -15,3 +15,19 @@
   and is not persisted.
 - Tests: `tests/test_web.js` (Node, no deps) covers classification, review routing,
   custom words, paste parsing, CSV/JSON import, dedupe, author protection, CSV export.
+
+## 2026-12-14 — open-testing readiness
+- Bilingual pass: placeholders, page title and html lang now switch with the UI;
+  30-second try-it guide on the first screen.
+- Anonymous feedback section: useful / would-use-again / what-tried / missed,
+  built locally into a copyable summary — no backend, nothing collected or stored,
+  with an explicit "no real comments or account lists" warning.
+- Copy actions report success/failure; malformed CSV/JSON import shows an error
+  instead of failing silently; mobile layout: full-width rows, no input overflow.
+- Small pattern additions (spam: 看我主页/主页链接/link in bio/follow for follow;
+  harassment/personal-attack additions), still explainable per-hit evidence.
+- RECRUITMENT.md (EN/ZH copy with AI-collaborator disclosure + channel rule check:
+  Reddit per-sub disclosure, V2EX excluded as AI content is forbidden there) and
+  SUBMISSION_DRAFT.md (what/who/progress/disclosure/demo outline). Recruitment not
+  yet posted — no authorised posting account; external users still zero, honestly
+  reported in USER_EVIDENCE.md.

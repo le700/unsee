@@ -14,20 +14,21 @@
 </header>
 <p class="lede" data-zh="把评论交给我，按类别找出该屏蔽的人——每条命中都给出原文证据，你逐条确认，最后导出清单。全部在本地运行，不上传、不保存。" data-en="Hand me the comments, pick categories, and review every hit with its evidence before exporting your confirmed list. Everything runs locally — nothing is uploaded or stored.">把评论交给我，按类别找出该屏蔽的人——每条命中都给出原文证据，你逐条确认，最后导出清单。全部在本地运行，不上传、不保存。</p>
 
+<p class="guide" data-zh="30 秒试用：点「体验样例」→ 看每条命中的证据 → 逐条保留或加入清单 → 复制/下载清单。也可以粘贴你自己的评论（昵称：内容，每行一条）。" data-en="30-second try: tap “Try the sample” → read the evidence on each hit → keep or list each one → copy/download your list. Or paste your own comments (nickname: comment, one per line).">30 秒试用：点「体验样例」→ 看每条命中的证据 → 逐条保留或加入清单 → 复制/下载清单。也可以粘贴你自己的评论（昵称：内容，每行一条）。</p>
 <section>
   <h2 data-zh="1 · 导入评论" data-en="1 · Bring comments">1 · 导入评论</h2>
   <div class="row">
-    <input id="link" type="url" placeholder="抖音 / TikTok 链接（仅识别来源）" aria-label="source link">
+    <input id="link" type="url" placeholder="抖音 / TikTok 链接（仅识别来源）" data-zh-ph="抖音 / TikTok 链接（仅识别来源）" data-en-ph="Douyin / TikTok link (source recognition only)" aria-label="source link">
     <button id="linkBtn" type="button" data-zh="识别链接" data-en="Recognise link">识别链接</button>
     <button id="sample" type="button" data-zh="体验样例" data-en="Try the sample">体验样例</button>
     <label class="fileBtn"><span data-zh="导入 CSV / JSON" data-en="Import CSV / JSON">导入 CSV / JSON</span>
       <input id="file" type="file" accept=".csv,.json,.txt" hidden></label>
   </div>
   <p id="linkNote" class="muted"></p>
-  <textarea id="paste" rows="6" placeholder="每行一条：昵称：评论内容&#10;One per line: nickname: comment"></textarea>
+  <textarea id="paste" rows="6" placeholder="每行一条：昵称：评论内容" data-zh-ph="每行一条：昵称：评论内容" data-en-ph="One per line: nickname: comment"></textarea>
   <div class="row">
     <button id="pasteBtn" type="button" data-zh="解析粘贴内容" data-en="Parse pasted comments">解析粘贴内容</button>
-    <input id="author" type="text" placeholder="作品作者昵称（默认保护）" aria-label="protected author">
+    <input id="author" type="text" placeholder="作品作者昵称（默认保护）" data-zh-ph="作品作者昵称（默认保护）" data-en-ph="Creator nickname (protected by default)" aria-label="protected author">
   </div>
 </section>
 
@@ -40,7 +41,7 @@
     <label><input class="cat" type="checkbox" value="spam" checked> <span data-zh="广告与垃圾信息" data-en="Ads &amp; spam">广告与垃圾信息</span></label>
     <label><input class="cat" type="checkbox" value="custom"> <span data-zh="自定义过滤" data-en="Custom filter">自定义过滤</span></label>
   </div>
-  <input id="custom" type="text" placeholder="自定义关键词，逗号分隔 / custom keywords, comma-separated">
+  <input id="custom" type="text" placeholder="自定义关键词，逗号分隔" data-zh-ph="自定义关键词，逗号分隔" data-en-ph="Custom keywords, comma-separated">
   <p class="muted" data-zh="本地可解释规则引擎：每条命中标注命中的词。引用、反讽等不确定情形进「待人工复核」，不会自动入清单。不推断任何人的敏感身份属性。" data-en="A local, explainable rule engine: every hit names the matched term. Quotes, irony and other uncertain cases go to human review, never auto-listed. No sensitive traits are inferred.">本地可解释规则引擎：每条命中标注命中的词。引用、反讽等不确定情形进「待人工复核」，不会自动入清单。不推断任何人的敏感身份属性。</p>
 </section>
 
@@ -53,12 +54,32 @@
 <section>
   <h2 id="listTitle">已确认清单</h2>
   <ul id="list"></ul>
-  <textarea id="exportBox" rows="4" readonly placeholder="导出名单 / exported names"></textarea>
+  <textarea id="exportBox" rows="4" readonly placeholder="导出名单" data-zh-ph="导出名单" data-en-ph="Exported names"></textarea>
   <div class="row">
     <button id="copy" type="button" data-zh="复制名单" data-en="Copy names">复制名单</button>
     <button id="download" type="button" data-zh="下载 CSV（含证据）" data-en="Download CSV (with evidence)">下载 CSV（含证据）</button>
   </div>
   <p class="muted" data-zh="Unsee 生成清单与确认流程；是否屏蔽、以及在平台内实际拉黑，由你自己决定和完成。本工具不是平台官方接口。" data-en="Unsee builds the list and the confirmation flow; whether and how you block inside the platform is your decision. This is not an official platform integration.">Unsee 生成清单与确认流程；是否屏蔽、以及在平台内实际拉黑，由你自己决定和完成。本工具不是平台官方接口。</p>
+</section>
+
+<section>
+  <h2 data-zh="4 · 给个反馈（匿名，本地生成）" data-en="4 · Feedback (anonymous, generated locally)">4 · 给个反馈（匿名，本地生成）</h2>
+  <p class="muted" data-zh="没有后端、不收集任何数据：填完生成一段可复制的摘要，你自己决定发到哪里。请勿在反馈里粘贴真实评论、账号名单或任何私人信息。" data-en="No backend, nothing is collected: this builds a copyable summary you can send wherever you choose. Please do not paste real comments, account lists, or private information into feedback.">没有后端、不收集任何数据：填完生成一段可复制的摘要，你自己决定发到哪里。请勿在反馈里粘贴真实评论、账号名单或任何私人信息。</p>
+  <div class="row">
+    <label><span data-zh="有用吗？" data-en="Was it useful?">有用吗？</span>
+      <select id="fbUseful"><option value="">—</option><option value="yes">Yes / 有用</option><option value="partly">Partly / 部分有用</option><option value="no">No / 没用</option></select></label>
+    <label><span data-zh="会再用吗？" data-en="Would you use it again?">会再用吗？</span>
+      <select id="fbAgain"><option value="">—</option><option value="yes">Yes / 会</option><option value="maybe">Maybe / 可能</option><option value="no">No / 不会</option></select></label>
+    <label><span data-zh="你试了什么？" data-en="What did you try?">你试了什么？</span>
+      <select id="fbTried"><option value="">—</option><option value="sample">Sample / 样例</option><option value="own">My own comments / 自己的评论</option><option value="import">CSV/JSON import / 文件导入</option></select></label>
+  </div>
+  <textarea id="fbMissed" rows="3" placeholder="漏掉了什么 / 哪里别扭（别贴真实评论）" data-zh-ph="漏掉了什么 / 哪里别扭（别贴真实评论）" data-en-ph="What did it miss / what felt awkward (no real comments)"></textarea>
+  <div class="row">
+    <button id="fbBuild" type="button" data-zh="生成反馈摘要" data-en="Build feedback summary">生成反馈摘要</button>
+    <button id="fbCopy" type="button" data-zh="复制摘要" data-en="Copy summary">复制摘要</button>
+  </div>
+  <textarea id="fbOut" rows="4" readonly placeholder="反馈摘要会出现在这里" data-zh-ph="反馈摘要会出现在这里" data-en-ph="Your feedback summary will appear here"></textarea>
+  <p id="fbNote" class="muted"></p>
 </section>
 
 <footer class="muted">

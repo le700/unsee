@@ -7,12 +7,12 @@ const CATEGORIES = {
   personal_attack: {
     zh: "人身攻击", en: "Personal attacks",
     patterns: ["蠢货","废物","傻逼","脑残","白痴","垃圾人","去死","丑八怪","没脑子","智障",
-      "idiot","stupid","moron","loser","kill yourself","you're trash","braindead"]
+      "滚蛋","贱人","idiot","stupid","moron","loser","kill yourself","you're trash","braindead"]
   },
   harassment: {
     zh: "骚扰与挑衅", en: "Harassment & baiting",
     patterns: ["滚出","闭嘴吧","有本事","敢不敢","别装了","装什么","你等着","人肉你","曝光你",
-      "shut up","get lost","come fight me","i know where you live","doxx"]
+      "等着瞧","别让我找到你","shut up","get lost","come fight me","i know where you live","doxx"]
   },
   hate: {
     zh: "歧视与仇恨表达", en: "Discrimination & hate speech",
@@ -22,7 +22,7 @@ const CATEGORIES = {
   spam: {
     zh: "广告与垃圾信息", en: "Ads & spam",
     patterns: ["加微信","加我vx","私聊领取","免费领取","点击链接","赚钱项目","日入","刷单","代刷","优惠券领取","扫码进群",
-      "dm me for","free money","click the link","make money fast","crypto giveaway","check my profile"]
+      "私信领取","看我主页","主页链接","dm me for","free money","link in bio","follow for follow","click the link","make money fast","crypto giveaway","check my profile"]
   },
   custom: { zh: "自定义过滤", en: "Custom filter", patterns: [] }
 };
@@ -112,7 +112,18 @@ function toCSV(list) {
   return rows.map(r => r.map(esc).join(",")).join("\n");
 }
 
-if (typeof module !== "undefined") module.exports = { CATEGORIES, SAMPLE, classifyComment, parsePasted, parseImport, buildList, toCSV };
+/* Anonymous feedback summary: stats + free text only, never comment content. */
+function buildFeedback(f) {
+  const lines = ["Unsee feedback (anonymous)"];
+  if (f.useful) lines.push("useful: " + f.useful);
+  if (f.again) lines.push("would_use_again: " + f.again);
+  if (f.tried) lines.push("tried: " + f.tried);
+  const missed = String(f.missed || "").trim().slice(0, 500);
+  if (missed) lines.push("missed_or_awkward: " + missed);
+  return lines.join("\n");
+}
+
+if (typeof module !== "undefined") module.exports = { CATEGORIES, SAMPLE, classifyComment, parsePasted, parseImport, buildList, toCSV, buildFeedback };
 
 /* ---------- browser UI ---------- */
 if (typeof document !== "undefined") {
@@ -123,12 +134,12 @@ if (typeof document !== "undefined") {
           none:"先粘贴评论、导入文件，或点「体验样例」。",
           summary:(a,b,c)=>`共 ${a} 条 · 命中 ${b} 条 · 待复核 ${c} 条`,
           listTitle:n=>`已确认清单（${n} 个账号，已去重）`, emptyList:"清单为空：在命中结果上点「加入清单」。",
-          authorProtected:"作者已保护，不会进入清单。" },
+          authorProtected:"作者已保护，不会进入清单。", copied:"已复制。", copyFail:"复制失败，请手动选中复制。", importFail:"文件解析失败：请检查 CSV/JSON 格式。", fbDone:"摘要已生成（未发送、未保存）。" },
     en: { match:"Match", review:"Needs review", keep:"Keep", list:"Add to list", unlist:"Remove",
           none:"Paste comments, import a file, or try the sample.",
           summary:(a,b,c)=>`${a} comments · ${b} matches · ${c} to review`,
           listTitle:n=>`Confirmed list (${n} accounts, deduped)`, emptyList:"List is empty: add matches above.",
-          authorProtected:"The author is protected and never enters the list." }
+          authorProtected:"The author is protected and never enters the list.", copied:"Copied.", copyFail:"Copy failed — select and copy manually.", importFail:"Could not parse that file: check the CSV/JSON format.", fbDone:"Summary built (not sent, not stored)." }
   };
   const t = () => I18N[lang];
 
@@ -178,7 +189,8 @@ if (typeof document !== "undefined") {
     $("pasteBtn").onclick = () => { comments = parsePasted($("paste").value); run(); };
     $("file").onchange = async e => {
       const f = e.target.files[0]; if (!f) return;
-      comments = parseImport(f.name, await f.text()); run();
+      try { comments = parseImport(f.name, await f.text()); run(); }
+      catch (err) { $("linkNote").textContent = t().importFail; }
     };
     $("linkBtn").onclick = () => {
       const v = $("link").value.trim();
@@ -189,7 +201,17 @@ if (typeof document !== "undefined") {
     };
     document.querySelectorAll(".cat").forEach(el => el.onchange = run);
     $("custom").oninput = run; $("author").oninput = render;
-    $("copy").onclick = () => navigator.clipboard.writeText($("exportBox").value);
+    async function copyText(text, noteEl) {
+      try { await navigator.clipboard.writeText(text); if (noteEl) noteEl.textContent = t().copied; }
+      catch (err) { if (noteEl) noteEl.textContent = t().copyFail; }
+    }
+    $("copy").onclick = () => copyText($("exportBox").value, $("linkNote"));
+    $("fbBuild").onclick = () => {
+      $("fbOut").value = buildFeedback({ useful: $("fbUseful").value, again: $("fbAgain").value,
+        tried: $("fbTried").value, missed: $("fbMissed").value });
+      $("fbNote").textContent = t().fbDone;
+    };
+    $("fbCopy").onclick = () => { if (!$("fbOut").value) $("fbBuild").onclick(); copyText($("fbOut").value, $("fbNote")); };
     $("download").onclick = () => {
       const blob = new Blob([toCSV(window._unseeList || [])], { type: "text/csv" });
       const a = document.createElement("a");
@@ -199,6 +221,9 @@ if (typeof document !== "undefined") {
     $("lang").onclick = () => {
       lang = lang === "zh" ? "en" : "zh";
       document.querySelectorAll("[data-zh]").forEach(el => el.textContent = el.dataset[lang]);
+      document.querySelectorAll("[data-zh-ph]").forEach(el => el.placeholder = lang === "zh" ? el.dataset.zhPh : el.dataset.enPh);
+      document.documentElement.lang = lang === "zh" ? "zh-CN" : "en";
+      document.title = lang === "zh" ? "Unsee 不见 — 评论过滤与个人屏蔽决策" : "Unsee — comment filtering & personal block decisions";
       render();
     };
     render();

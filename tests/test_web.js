@@ -1,5 +1,5 @@
 const assert = require("assert");
-const { classifyComment, parsePasted, parseImport, buildList, toCSV, SAMPLE } = require("../docs/app.js");
+const { classifyComment, parsePasted, parseImport, buildList, toCSV, buildFeedback, SAMPLE } = require("../docs/app.js");
 const all = ["personal_attack","harassment","hate","spam","custom"];
 
 // sample flow
@@ -27,4 +27,7 @@ assert.ok(!list.some(i => i.author === "创作者本人_示例"));
 assert.strictEqual(list.filter(i => i.author === "银点_示例").length, 1);
 assert.strictEqual(list.find(i => i.author === "银点_示例").evidence.length, 2);
 assert.ok(toCSV(list).startsWith('"author"'));
+assert.ok(buildFeedback({useful:"yes",again:"maybe",tried:"sample",missed:"x"}).includes("useful: yes"));
+assert.ok(!buildFeedback({}).includes("missed"));
+assert.strictEqual(classifyComment("看我主页 link in bio", all, []).status, "match");
 console.log("ALL TESTS PASS", { sample: res.map(r => r.status), list: list.map(i => i.author) });
