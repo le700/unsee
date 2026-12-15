@@ -51,3 +51,20 @@
 - Event app (2026-12-14, recorded in build log): logged in, onboarding done,
   Open build selected and locked, Unsee project created in DRAFT — not
   submitted. Feedback exchange is the remaining hard gate before Submit.
+
+## 2026-12-15 (later) — hosting fix from peer reviews
+- Event app checked: feedback gate is review 2 apps / receive 2 reviews /
+  ship 1 fix linked to a review. Received 2/2, given 0/2, fix 0/1 at check.
+  Both received reviews: the statically.io Demo URL serves raw HTML source,
+  testers could not open the tool. (Earlier "live link verified operable"
+  note was wrong for that URL as currently served.)
+- Fix: docs/index.html is now a single self-contained file (build_single_file.py
+  inlines style.css + app.js; tests still run against docs/app.js), and the
+  Demo URL moves to https://rawcdn.githack.com/le700/unsee/shipmas/docs/index.html
+  (text/html CDN), to be interactively re-verified before shipping the fix in
+  the event app. GitHub Pages still 404 / not enabled.
+- Draft fields found empty in the event app: "What did you build?" and
+  "Your task for testers" — to fill when updating the Demo URL.
+- Given reviews remain 0/2: no rule found permitting AI-assisted peer
+  feedback or a disclosure route; fake/gamed reviews are forbidden. Needs
+  builder's own reviews or organiser guidance (hey@nerdconf.com).

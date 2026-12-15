@@ -11,9 +11,11 @@ export a deduped list (copy names or CSV with evidence). Everything runs locally
 in the browser: no login, no upload, no storage, no scraping, no auto-blocking —
 whether and how to block inside the platform stays the user's decision.
 
-Live link: https://cdn.statically.io/gh/le700/unsee/shipmas/docs/index.html
-(GitHub Pages URL pending enablement; swap in https://le700.github.io/unsee/
-once verified live.)
+Live link: https://rawcdn.githack.com/le700/unsee/shipmas/docs/index.html
+(GitHub Pages not yet enabled. The earlier statically.io link served raw HTML
+source — caught by two peer reviewers 2026-12-15; index.html is now a single
+self-contained file served via a text/html CDN. Swap in
+https://le700.github.io/unsee/ if Pages is enabled and verified.)
 
 ## How far it moved this week (progress)
 - Starting point (disclosed): pre-event prototype, 2026-12-04/05 — agent-driven
