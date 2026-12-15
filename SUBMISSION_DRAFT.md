@@ -1,4 +1,4 @@
-# Submission draft — Unsee (Open build) — draft 2026-12-14, finalise 2026-12-17/18
+# Submission draft — Unsee (Open build) — draft 2026-12-14, updated 2026-12-15, finalise 2026-12-17/18
 
 ## What it is / who it is for
 Unsee helps people who read or moderate comment sections decide who to block —
@@ -36,9 +36,12 @@ semantic detection is claimed. Sample data is fictional; no real commenter data
 is shown anywhere.
 
 ## External users
-Honest status lives in USER_EVIDENCE.md (zero as of 2026-12-14; recruitment pack
+Honest status lives in USER_EVIDENCE.md (zero as of 2026-12-15; recruitment pack
 ready in RECRUITMENT.md, posting pending an authorised account). Peer feedback:
-PEER_FEEDBACK.md (Level 2 in the event app still pending login).
+PEER_FEEDBACK.md (event-app login/onboarding done 2026-12-14, Open build locked,
+project in DRAFT; feedback exchange is the hard gate before Submit).
+Demo narration + recording checklist: DEMO_SCRIPT.md. Branch overview:
+README_SHIPMAS.md.
 
 ## Demo video outline (≤ 90 s, fictional sample only)
 1. Problem in one line over a fictional flooded comment list (5 s).

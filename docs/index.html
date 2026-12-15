@@ -47,7 +47,12 @@
 
 <section>
   <h2 data-zh="3 · 逐条确认" data-en="3 · Review each hit">3 · 逐条确认</h2>
-  <p id="summary" class="muted"></p>
+  <p id="summary" class="muted" aria-live="polite"></p>
+  <div class="row">
+    <button id="listAll" type="button" data-zh="命中全部加入清单" data-en="Add all matches to list">命中全部加入清单</button>
+    <button id="clearList" type="button" data-zh="清空清单" data-en="Clear list">清空清单</button>
+    <label><input id="onlyAction" type="checkbox"> <span data-zh="只看命中 / 待复核" data-en="Only matches / to-review">只看命中 / 待复核</span></label>
+  </div>
   <div id="results"></div>
 </section>
 

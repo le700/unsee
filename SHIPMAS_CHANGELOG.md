@@ -31,3 +31,23 @@
   SUBMISSION_DRAFT.md (what/who/progress/disclosure/demo outline). Recruitment not
   yet posted — no authorised posting account; external users still zero, honestly
   reported in USER_EVIDENCE.md.
+
+## 2026-12-15 — review-routing precision + judge-ready demo path
+- Defending/reporting phrasing ("别骂他，他不是蠢货", "don't call…", "someone
+  called him…") now routes to human review instead of matching; verified the
+  spam sample ("日入过千不是梦") is unaffected.
+- Proper CSV import: quoted fields with commas inside the comment text parse
+  correctly, and the last column is only treated as `source` when it is
+  exactly `main`/`reply` — commas in comment text are no longer eaten.
+- English fictional sample: switching the UI to EN and tapping "Try the
+  sample" now loads an English sample set with the same status pattern
+  (keep/match/keep/match/review/match/match/keep), so English-speaking
+  judges/testers get a zero-barrier demo.
+- Review ergonomics: "Add all matches to list" / "Clear list" bulk actions
+  and an "Only matches / to-review" filter; summary is aria-live.
+- README_SHIPMAS.md (what/try-it/run-it/disclosure for this branch, without
+  touching the pre-event README on `main`) and DEMO_SCRIPT.md (≤90 s EN+ZH
+  narration, fictional sample only, recording checklist).
+- Event app (2026-12-14, recorded in build log): logged in, onboarding done,
+  Open build selected and locked, Unsee project created in DRAFT — not
+  submitted. Feedback exchange is the remaining hard gate before Submit.

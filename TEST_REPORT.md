@@ -16,3 +16,9 @@
   (keep, match, keep, match, review, match, match, keep).
 - Bilingual placeholder/title/lang switching and mobile CSS reviewed in code;
   live-page visual re-check after push (statically CDN link).
+
+## 2026-12-15
+- `node tests/test_web.js` — ALL TESTS PASS, including new assertions:
+  English sample status pattern identical to Chinese sample; defending
+  phrasing routes to review; spam sample unaffected by negation words;
+  CSV quoted-comma text and comma-in-text without source column.

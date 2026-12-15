@@ -31,3 +31,18 @@ assert.ok(buildFeedback({useful:"yes",again:"maybe",tried:"sample",missed:"x"}).
 assert.ok(!buildFeedback({}).includes("missed"));
 assert.strictEqual(classifyComment("看我主页 link in bio", all, []).status, "match");
 console.log("ALL TESTS PASS", { sample: res.map(r => r.status), list: list.map(i => i.author) });
+// --- 2026-12-15 additions ---
+const { SAMPLE_EN } = require("../docs/app.js");
+assert.deepStrictEqual(
+  SAMPLE_EN.map(c => classifyComment(c.text, all, []).status),
+  ["keep","match","keep","match","review","match","match","keep"]);
+// defending someone is review, not a match; spam sample unaffected by negation words
+assert.strictEqual(classifyComment("别骂他，他不是蠢货", all, []).status, "review");
+assert.strictEqual(classifyComment("加微信免费领取，日入过千不是梦", all, []).status, "match");
+// CSV: quoted commas inside text, and commas without a source column
+const q = parseImport("a.csv", 'author,text,source\n"Ann","hello, world, again",reply\nBob,hi there, friend');
+assert.strictEqual(q[0].text, "hello, world, again");
+assert.strictEqual(q[0].source, "reply");
+assert.strictEqual(q[1].text, "hi there, friend");
+assert.strictEqual(q[1].source, "main");
+console.log("2026-12-15 additions pass");
