@@ -2,6 +2,8 @@
 
 **Try it (no login, nothing uploaded):**
 https://rawcdn.githack.com/le700/unsee/shipmas/docs/index.html
+(one-click external-content notice first; backup with no notice:
+https://htmlpreview.github.io/?https://raw.githubusercontent.com/le700/unsee/shipmas/docs/index.html )
 (GitHub Pages is not enabled for this repo yet, so the link above serves this
 branch's `docs/` through a CDN that returns it as a web page. An earlier
 statically.io link served the raw HTML source instead — two peer reviewers

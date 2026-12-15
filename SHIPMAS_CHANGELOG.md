@@ -68,3 +68,13 @@
 - Given reviews remain 0/2: no rule found permitting AI-assisted peer
   feedback or a disclosure route; fake/gamed reviews are forbidden. Needs
   builder's own reviews or organiser guidance (hey@nerdconf.com).
+
+- Verified + shipped: githack link renders the new single-file page
+  (one-click external-content notice first); ZH and EN samples both
+  8 / 4 matches / 1 review / 3 deduped accounts, interactively checked.
+  htmlpreview backup link verified rendering the same numbers with no
+  interstitial. Event app: Demo URL updated, "What did you build?" and
+  "Your task for testers" filled, v1 shipped linked to @sahadut's review —
+  feedback progress 0/2 given, 2/2 received, 1/1 fix. Not final submission.
+- Two candidate projects genuinely tested by the AI collaborators and draft
+  feedback notes recorded in PEER_FEEDBACK.md, marked DRAFT NOT SENT.
