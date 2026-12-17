@@ -22,8 +22,11 @@ with evidence, not vibes.
    hate / ads & spam / your own custom keywords.
 3. Every hit names the exact matched term. Quoted, ironic, reporting or
    defending contexts go to **human review** and are never auto-listed.
-4. Confirm each account yourself (the creator is protected by default),
-   then copy the deduped name list or download a CSV with the evidence.
+4. Hits are not auto-listed: confirm each nickname yourself (or use the
+   explicit "Add all matches" bulk action; the creator nickname you enter
+   is protected, dedupe is by nickname not account ID, and comments without
+   a nickname never enter the list), then copy the deduped name list or
+   download a CSV with the evidence.
 
 Everything runs locally in your browser: no login, no upload, no storage, no
 scraping, no auto-blocking. A static page cannot read a Douyin/TikTok comment
@@ -31,7 +34,9 @@ section from a link, and this page says so instead of pretending otherwise —
 whether and how to block inside the platform stays your decision.
 
 The classifier is a transparent local rule engine. No AI semantic detection is
-claimed; if a word matched, you can see which word and why.
+claimed; if a word matched, you can see which word and why. Quotation/irony
+routing to human review is limited keyword heuristics, not semantic judgment,
+and creator protection depends on entering the creator nickname correctly.
 
 ## Run it yourself
 No build step, no dependencies: open `docs/index.html` (single self-contained

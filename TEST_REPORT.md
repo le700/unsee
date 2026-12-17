@@ -22,3 +22,20 @@
   English sample status pattern identical to Chinese sample; defending
   phrasing routes to review; spam sample unaffected by negation words;
   CSV quoted-comma text and comma-in-text without source column.
+
+## 2026-12-16
+- `node tests/test_web.js` — ALL TESTS PASS (sample flow unchanged).
+- Live Demo URL fetched and confirmed serving the current branch version
+  (anonymous feedback section present), not raw source.
+- Demo video frames generated from classifier output on the English sample:
+  8 comments / 4 matches / 1 review / 3 deduped accounts — matches the tool.
+
+## 2026-12-17 (candidate final)
+- `node tests/test_web.js` — ALL TESTS PASS (sample flow unchanged:
+  keep, match, keep, match, review, match, match, keep; confirmed list
+  3 deduped accounts with author protection).
+- Demo video file verified: H.264, 1280x720, 76.0 s; poster present.
+- GPT-review fixes verified by new assertions: unknown-identity comments
+  excluded from buildList, CSV formula-injection cells prefixed, escapeHtml
+  on custom-keyword evidence. Default decision is now unconfirmed for hits
+  (UI behaviour; sample statuses unchanged).

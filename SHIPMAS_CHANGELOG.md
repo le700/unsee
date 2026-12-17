@@ -78,3 +78,46 @@
   feedback progress 0/2 given, 2/2 received, 1/1 fix. Not final submission.
 - Two candidate projects genuinely tested by the AI collaborators and draft
   feedback notes recorded in PEER_FEEDBACK.md, marked DRAFT NOT SENT.
+
+## 2026-12-16 — demo video + live-link re-verification
+- Demo walkthrough video built (76 s, 1280x720, captioned, fictional English
+  sample only): title/problem, sample import, per-hit evidence, human-review
+  routing for a quoted insult, confirm/dedupe/creator protection, CSV export,
+  disclosure end card. Every status and evidence line in the video is computed
+  by running the shipped classifier (docs/app.js) on the built-in sample, so
+  the demo cannot drift from the tool. Script: DEMO_SCRIPT.md; the video file
+  itself is packaged with the submission materials (not committed as a binary).
+- Live link re-verified 2026-12-16: the githack Demo URL serves the current
+  branch version (feedback section present) as a working page.
+- Tests re-run: `node tests/test_web.js` — ALL TESTS PASS.
+- External users still 0 and given peer reviews still 0/2 (see
+  USER_EVIDENCE.md / PEER_FEEDBACK.md) — unchanged, recorded honestly.
+
+## 2026-12-17 — candidate final
+- Regression re-run: `node tests/test_web.js` ALL TESTS PASS; sample flow
+  unchanged (8 comments / 4 matches / 1 human-review / 3 deduped accounts).
+- Submission copy finalised as candidate final in SUBMISSION_DRAFT.md
+  (paste-ready fields with character counts, short prior-work/AI disclosure,
+  honest external-user status).
+- GPT candidate-final review (Chat mode) found must-fix flaws; all fixed and
+  covered by new tests the same day:
+  * Hits no longer default into the confirmed list — default is unconfirmed,
+    bulk-add stays an explicit action (matches the "confirm each" copy).
+  * Custom-keyword evidence is HTML-escaped before rendering (was an
+    innerHTML injection path via user keywords).
+  * CSV export neutralises spreadsheet formula injection (leading = + - @
+    | % cells get a text prefix).
+  * Dedupe is honestly by nickname, not account ID; "(unknown)" comments
+    never enter or merge in the list; UI/docs wording updated.
+  * Branch root README.md now leads with the web version and distinguishes
+    the pre-event prototype on `main` (main itself untouched).
+  * Honest limits stated in page + docs: quotation/irony routing is limited
+    keyword heuristics; creator protection needs the correct nickname.
+  * Event-app check: checklist 5/6, feedback given 0/2 / received 2/2 /
+    fix 1/1, no new reviews; optional video field caps at 60 s, so a
+    <=60 s demo cut accompanies the 76 s master.
+- Demo video (76 s, 1280x720, captioned, fictional sample) and poster
+  verified intact and packaged with the submission materials for the
+  builder's 2026-12-18 evening review; final Submit still waits for the
+  builder and for the given-reviews gate (0/2, see PEER_FEEDBACK.md).
+- External users still 0 (USER_EVIDENCE.md updated to 2026-12-17).

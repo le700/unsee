@@ -134,11 +134,15 @@ function parseImport(name, content) {
   return out;
 }
 
-/* Dedupe confirmed accounts; author is protected by default. */
+/* Dedupe confirmed nicknames (not unique account IDs — the input carries
+   nicknames only). Author is protected by default; comments with no
+   nickname ("(unknown)") never enter the list, so unrelated anonymous
+   comments cannot merge into one entry. */
 function buildList(decisions, protectedAuthor) {
   const byAuthor = new Map();
   for (const d of decisions) {
     if (d.decision !== "list") continue;
+    if (!d.author || d.author === "(unknown)") continue;
     if (protectedAuthor && d.author === protectedAuthor) continue;
     if (!byAuthor.has(d.author)) byAuthor.set(d.author, { author: d.author, evidence: [] });
     byAuthor.get(d.author).evidence.push({ text: d.text, hits: d.hits, source: d.source });
@@ -147,7 +151,14 @@ function buildList(decisions, protectedAuthor) {
 }
 
 function toCSV(list) {
-  const esc = s => '"' + String(s).replace(/"/g, '""') + '"';
+  // Quote every cell and neutralise spreadsheet formula injection: a cell
+  // starting with = + - @ | % (after optional spaces) gets a leading
+  // apostrophe so Excel/Sheets treat it as text, never as a formula.
+  const esc = s => {
+    let v = String(s);
+    if (/^\s*[=+\-@|%]/.test(v)) v = "'" + v;
+    return '"' + v.replace(/"/g, '""') + '"';
+  };
   const rows = [["author","categories","evidence_comment","source"]];
   for (const item of list) for (const e of item.evidence)
     rows.push([item.author, e.hits.map(h => h.category).join(";"), e.text, e.source]);
@@ -165,7 +176,11 @@ function buildFeedback(f) {
   return lines.join("\n");
 }
 
-if (typeof module !== "undefined") module.exports = { CATEGORIES, SAMPLE, SAMPLE_EN, classifyComment, parsePasted, parseImport, buildList, toCSV, buildFeedback };
+function escapeHtml(s) {
+  return String(s).replace(/[&<>"']/g, ch => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[ch]));
+}
+
+if (typeof module !== "undefined") module.exports = { CATEGORIES, SAMPLE, SAMPLE_EN, classifyComment, parsePasted, parseImport, buildList, toCSV, buildFeedback, escapeHtml };
 
 /* ---------- browser UI ---------- */
 if (typeof document !== "undefined") {
@@ -175,12 +190,12 @@ if (typeof document !== "undefined") {
     zh: { match:"命中", review:"待人工复核", keep:"保留", list:"加入清单", unlist:"移出清单",
           none:"先粘贴评论、导入文件，或点「体验样例」。",
           summary:(a,b,c)=>`共 ${a} 条 · 命中 ${b} 条 · 待复核 ${c} 条`,
-          listTitle:n=>`已确认清单（${n} 个账号，已去重）`, emptyList:"清单为空：在命中结果上点「加入清单」。",
+          listTitle:n=>`已确认清单（${n} 个昵称，已去重）`, emptyList:"清单为空：在命中结果上逐条点「加入清单」，或点「命中全部加入清单」。", unknownNote:"无昵称的评论不会进入清单（无法确认身份）。",
           authorProtected:"作者已保护，不会进入清单。", copied:"已复制。", copyFail:"复制失败，请手动选中复制。", importFail:"文件解析失败：请检查 CSV/JSON 格式。", fbDone:"摘要已生成（未发送、未保存）。" },
     en: { match:"Match", review:"Needs review", keep:"Keep", list:"Add to list", unlist:"Remove",
           none:"Paste comments, import a file, or try the sample.",
           summary:(a,b,c)=>`${a} comments · ${b} matches · ${c} to review`,
-          listTitle:n=>`Confirmed list (${n} accounts, deduped)`, emptyList:"List is empty: add matches above.",
+          listTitle:n=>`Confirmed list (${n} nicknames, deduped)`, emptyList:"List is empty: add matches one by one above, or use Add all matches.", unknownNote:"Comments without a nickname never enter the list (identity unconfirmed).",
           authorProtected:"The author is protected and never enters the list.", copied:"Copied.", copyFail:"Copy failed — select and copy manually.", importFail:"Could not parse that file: check the CSV/JSON format.", fbDone:"Summary built (not sent, not stored)." }
   };
   const t = () => I18N[lang];
@@ -191,9 +206,11 @@ if (typeof document !== "undefined") {
   function run() {
     const custom = $("custom").value.split(/[,，\n]/).map(s => s.trim()).filter(Boolean);
     const cats = selectedCats();
+    // Default is UNCONFIRMED for every comment, hits included: nothing
+    // enters the confirmed list until the user adds it item by item or
+    // presses the explicit "add all matches" bulk action.
     results = comments.map(c => ({ ...c, ...classifyComment(c.text, cats, custom),
-      decision: null }));
-    for (const r of results) r.decision = r.status === "match" ? "list" : "keep";
+      decision: "keep" }));
     render();
   }
   function render() {
@@ -207,7 +224,7 @@ if (typeof document !== "undefined") {
       if (onlyAction && onlyAction.checked && r.status === "keep") continue;
       const div = document.createElement("div");
       div.className = "card " + r.status;
-      const catLabel = r.hits.map(h => `${CATEGORIES[h.category][lang]}（“${h.evidence}”）`).join(" · ");
+      const catLabel = r.hits.map(h => `${CATEGORIES[h.category][lang]}（“${escapeHtml(h.evidence)}”）`).join(" · ");
       div.innerHTML = `<div class="meta"><strong></strong><span class="badge">${t()[r.status]}</span>
         <span class="muted">${r.source === "reply" ? "↳ reply" : ""}</span></div>
         <p class="text"></p>${catLabel ? `<p class="why">${catLabel}</p>` : ""}`;
@@ -225,6 +242,11 @@ if (typeof document !== "undefined") {
       ? list.map(i => `<li><strong></strong> <span class="muted">×${i.evidence.length}</span></li>`).join("")
       : `<li class="muted">${t().emptyList}</li>`;
     [...$("list").querySelectorAll("strong")].forEach((el, i) => el.textContent = list[i].author);
+    if (results.some(r => r.decision === "list" && (!r.author || r.author === "(unknown)"))) {
+      const li = document.createElement("li");
+      li.className = "muted"; li.textContent = t().unknownNote;
+      $("list").appendChild(li);
+    }
     $("exportBox").value = list.map(i => i.author).join("\n");
     window._unseeList = list;
   }

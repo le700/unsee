@@ -1,6 +1,6 @@
 # Peer feedback
 
-## Received (2/2) — via event app Feedback → Inbox, checked 2026-12-15
+## Received (2/2) — via event app Feedback → Inbox, checked 2026-12-15, re-checked 2026-12-17 (no new reviews; given still 0/2, fix 1/1, checklist 5/6)
 - @sahadut: "The demo link opens the raw HTML code instead of a working page, so I
   couldn't try the tool. Please deploy it somewhere that serves it as a web page
   (like GitHub Pages) so testers can actually use it."

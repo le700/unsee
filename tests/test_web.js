@@ -46,3 +46,20 @@ assert.strictEqual(q[0].source, "reply");
 assert.strictEqual(q[1].text, "hi there, friend");
 assert.strictEqual(q[1].source, "main");
 console.log("2026-12-15 additions pass");
+
+// --- 2026-12-17 GPT-review fixes ---
+const { escapeHtml } = require("../docs/app.js");
+// unknown-identity comments never enter the list / never merge
+const unk = buildList([
+  { author: "(unknown)", text: "蠢货", hits: [], source: "main", decision: "list" },
+  { author: "(unknown)", text: "废物", hits: [], source: "main", decision: "list" },
+  { author: "甲", text: "蠢货", hits: [], source: "main", decision: "list" }
+], "");
+assert.deepStrictEqual(unk.map(i => i.author), ["甲"]);
+// CSV formula injection neutralised
+const evil = toCSV([{ author: "=2+5", evidence: [{ text: "@SUM(1+1)", hits: [{ category: "spam" }], source: "main" }] }]);
+assert.ok(evil.includes('"\'=2+5"'), evil);
+assert.ok(evil.includes('"\'@SUM(1+1)"'), evil);
+// HTML escaping for custom-keyword evidence
+assert.strictEqual(escapeHtml('<img src=x onerror="1">'), "&lt;img src=x onerror=&quot;1&quot;&gt;");
+console.log("2026-12-17 additions pass");
